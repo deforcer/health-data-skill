@@ -22,6 +22,7 @@ from .core import (
     uid,
 )
 from .identity import OwnershipError
+from .records import live_edits, undo_edit
 
 TYPES = {
     ".pdf": "pdf",
@@ -215,6 +216,8 @@ def compare(db, doc, series):
         JOIN edits e ON e.record=a.rid WHERE a.fresh=0 GROUP BY a.rid,a.fp ORDER BY a.rid""")
     )
     for old, fp, last in corrected:
+        if not live_edits(db, old):
+            continue
         found = db.execute(
             """SELECT a.fresh,a.rid,r.raw FROM comparison a
             JOIN records r ON r.id=a.rid WHERE a.fp=? ORDER BY a.fresh LIMIT 3""",
@@ -224,7 +227,7 @@ def compare(db, doc, series):
             len(found) == 2
             and found[1]["fresh"]
             and found[0]["raw"] == found[1]["raw"]
-            and not db.execute("SELECT 1 FROM edits WHERE record=?", (found[1]["rid"],)).fetchone()
+            and not live_edits(db, found[1]["rid"])
         ):
             transfers[old] = {"to": found[1]["rid"], "last_edit": last}
         else:
@@ -336,7 +339,10 @@ def decide_version(db, doc, action, previous=None):
         previous = None
     state = "archived" if action == "skip" else "active"
     db.execute("UPDATE documents SET state=? WHERE id=?", (state, doc))
-    log(db, "version", dict(document=doc, choice=action, previous=previous))
+    before = {doc: "version"}
+    if previous:
+        before[previous] = "active"
+    decision(db, "version", doc, action, before, previous=previous)
     return dict(document=doc, state=state, archived=previous)
 
 
@@ -405,13 +411,14 @@ def verify_refresh(db, doc):
         raise ValueError(
             f"Unreadable {lost[0]} after refresh. Previous extraction retained. Check OCR tools and languages."
         )
-    displaced = db.execute("""SELECT old.locator FROM old_rows old
+    displaced = db.execute("""SELECT DISTINCT old.id,old.locator FROM old_rows old
         JOIN edits e ON e.record=old.id LEFT JOIN records r ON r.id=old.id
-        WHERE r.id IS NULL OR old.raw<>r.raw LIMIT 1""").fetchone()
-    if displaced:
-        raise ValueError(
-            f"Refresh would detach a correction at {displaced[0]}. Previous extraction retained."
-        )
+        WHERE r.id IS NULL OR old.raw<>r.raw""")
+    for rid, loc in displaced:
+        if live_edits(db, rid):
+            raise ValueError(
+                f"Refresh would detach a correction at {loc}. Previous extraction retained."
+            )
 
 
 def retry(root, db, row, options, path):
@@ -439,7 +446,7 @@ def retry(root, db, row, options, path):
                 )
                 verify_refresh(db, doc)
         if row["state"] == "version":
-            report["previous"] = before["previous"]
+            report["previous"] = predecessors(db, doc)
             db.execute("UPDATE documents SET coverage=? WHERE id=?", (encode(report), doc))
         if before.get("content") and not legacy and before["content"] != report.get("content"):
             db.execute("""CREATE TABLE IF NOT EXISTS past_records(
@@ -484,6 +491,7 @@ def refresh(root, db, document=None, mapping=None, ocr_pages=None):
 
 
 def select_snapshot(db, doc, action):
+    require(action in ("replace", "combine", "skip"), "Invalid snapshot action")
     row = db.execute("SELECT * FROM documents WHERE id=?", (doc,)).fetchone()
     require(row and row["state"] == "pending", "Select a pending device export")
     comparison = compare(db, doc, row["series"])
@@ -503,9 +511,68 @@ def select_snapshot(db, doc, action):
         )
     state = "archived" if action == "skip" else "active"
     db.execute("UPDATE documents SET state=? WHERE id=?", (state, doc))
-    log(db, "snapshot", dict(document=doc, choice=action, comparison=comparison))
+    before = {doc: "pending"}
+    if action == "replace":
+        before.update(dict.fromkeys(comparison["previous"], "active"))
+    decision(db, "snapshot", doc, action, before, comparison=comparison)
     return dict(
         document=doc,
         state=state,
         review_corrections=comparison["review_corrections"] if action == "replace" else [],
     )
+
+
+def decision_key(db, before):
+    """Refuse to restore states over subsequent decisions, edits or reprocessing."""
+    return uid(
+        [
+            tuple(
+                db.execute(
+                    """SELECT id,state,cache_key,coverage,
+            (SELECT max(seq) FROM edits JOIN records ON record=records.id WHERE document=d.id)
+            FROM documents d WHERE id=?""",
+                    (doc,),
+                ).fetchone()
+            )
+            for doc in sorted(before)
+        ]
+    )
+
+
+def decision(db, action, doc, choice, before, **details):
+    log(
+        db,
+        action,
+        dict(
+            document=doc,
+            choice=choice,
+            before=before,
+            checkpoint=decision_key(db, before),
+            **details,
+        ),
+    )
+
+
+def undo_decision(db, doc, reason):
+    require(reason.strip(), "Provide a reason for the decision")
+    last = db.execute(
+        """SELECT * FROM history WHERE operation IN ('version','snapshot','undo_document')
+              AND json_extract(detail,'$.document')=? ORDER BY seq DESC LIMIT 1""",
+        (doc,),
+    ).fetchone()
+    require(last, "No decision to undo for that document")
+    detail = json.loads(last["detail"])
+    before = detail.get("before")
+    require(
+        before and decision_key(db, before) == detail.get("checkpoint"),
+        "No reversible decision or the affected documents have changed. Compare them again.",
+    )
+    if last["operation"] == "snapshot" and detail["choice"] == "replace":
+        for transfer in detail["comparison"]["exact_corrections"].values():
+            rid = transfer["to"]
+            for _ in live_edits(db, rid):
+                undo_edit(db, rid, reason)
+    for key, state in before.items():
+        db.execute("UPDATE documents SET state=? WHERE id=?", (state, key))
+    log(db, "undo_document", dict(document=doc, reason=reason, decision=last["seq"]))
+    return dict(document=doc, state=before[doc], restored=before)

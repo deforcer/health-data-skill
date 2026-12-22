@@ -4,13 +4,13 @@
 
 Health Data Skill помогает собрать анализы, выписки, данные о сне и активности в личном архиве на компьютере. Спросите у Codex или Claude Code, как менялся показатель, и откройте страницу или строку с исходным результатом. Начать можно с одного документа, без часов и подписки на облачный проект.
 
-Скилл подготовит выбранные данные для ChatGPT, Claude, Perplexity или другого проекта. Вы проверяете файлы и загружаете их сами. Общайтесь на удобном языке. [Установка и зависимости для Windows, macOS и Linux](references/setup.md) · [Что проверено](VERIFICATION.md).
+Скилл покажет спорные записи и состав пакета для ChatGPT, Claude, Perplexity или другого проекта. Исправления можно отменить. Вы проверяете файлы и загружаете их сами. В чате общайтесь на удобном языке. Для работы без модели есть [мастер первого запуска](references/commands.md#first-use) на русском и английском. [Установка и зависимости для Windows, macOS и Linux](references/setup.md) · [Что проверено](VERIFICATION.md).
 
 ### English
 
 Health Data Skill helps you organize reports, clinical notes, sleep and activity data in a personal archive on your computer. Ask Codex or Claude Code how a measurement changed and open the page or row behind the result. Start with one document, without a wearable or cloud project subscription.
 
-The skill can prepare selected data for ChatGPT, Claude, Perplexity or another project. You review and upload the files yourself. Use your preferred language. [Setup and dependencies for Windows, macOS and Linux](references/setup.md) · [What has been verified](VERIFICATION.md).
+The skill flags records for review and previews the package for ChatGPT, Claude, Perplexity or another project. You can undo corrections. You review and upload the files yourself. Chat in your preferred language or use the [first-run wizard](references/commands.md#first-use) in Russian or English without a model. [Setup and dependencies for Windows, macOS and Linux](references/setup.md) · [What has been verified](VERIFICATION.md).
 
 ## Start with one report
 
@@ -25,6 +25,10 @@ The skill can prepare selected data for ChatGPT, Claude, Perplexity or another p
 
 Try asking “I have a lab report. Show me what will stay on disk and how to count the files before you read any results.”
 
+For a local walkthrough, run `python3 -I scripts/health.py wizard "PROJECT" "INPUT" --language en` from the extracted folder with your actual paths. Use `--language ru` for Russian. The wizard previews file counts, asks before copying, and lets you find, check and correct a record. Open the same project later to resume.
+
+**Upgrading from RC1** requires a one-time ownership check with `refresh` before reading or packaging older records. Recheck old releases separately. See [setup](references/setup.md#upgrade-an-existing-project).
+
 The [command guide](references/commands.md) also works directly in a terminal. The local helpers use Python and SQLite. Poppler handles PDFs. Tesseract and language packs handle scans and photos. Named time zones need IANA data, provided by the system or the tzdata package. Check your environment with `python3 -I scripts/health.py doctor --ocr eng --timezone Europe/Paris`.
 
 ## Explore and update
@@ -34,6 +38,8 @@ The [command guide](references/commands.md) also works directly in a terminal. T
 | “Where can I download my history?” | A [source walkthrough](references/get-your-data.md) tailored to your app. Supported input layouts vary. |
 | “Show every result for this test with dates and source rows.” | A chronological list with original terms, reference intervals where present and unresolved date counts. |
 | “I have the same report twice. Which records are repeated?” | File hashes, intake origins and a separate choice about grouping equal results. |
+| “They corrected my report. What changed?” | A comparison by source row and a choice to replace the previous version, keep both or skip the new file. |
+| “What would you include in this package?” | A preview with document IDs, page numbers, dates, exclusions, warnings and verified file sizes. |
 | “Which months lack sleep records?” | Observed days, gaps and changes of source within your requested period. |
 | “Add this export. The new phone may only have recent data.” | A comparison with your active full export before replacement. |
 | “What do I replace in my Claude project?” | A local set of files and exact changes relative to the last upload you confirmed. |

@@ -177,18 +177,38 @@ def run(client):
             )
             return json.loads(out)
 
-        helper("init", "--language", "fr")
-        helper("import", src, "--source", "generated", "--batch", "one", "--single-person")
+        helper("init", "--language", "fr", "--report", "ru")
+        if helper("inventory", src)["totals"]["csv"] != 1:
+            raise RuntimeError("Inventory mismatch")
+        arguments = (src, "--source", "generated", "--batch", "one", "--single-person", "--summary")
+        if helper("import", *arguments)["added"] != {"clinical": 1}:
+            raise RuntimeError("Intake report mismatch")
         found = helper("find", "Example")
         if found["data"]["result"] != "9" or helper("evidence", found["id"])["locator"] != "row:2":
             raise RuntimeError("Wrong result or missing source")
+        helper("correct", found["id"], "--field", "sample", "03/04/2024", "--reason", "New date")
+        if helper("queue", "--snippets")["items"][0]["locator"] != "row:2":
+            raise RuntimeError("Review item missing")
+        helper(
+            "correct", found["id"], "--field", "sample", "2024-04-03", "--reason", "Confirmed order"
+        )
+        options = ("--profile", "claude", "--target", "demo", "--include", "clinical")
+        preview = helper("preview", *options)
+        if preview["instructions_language"] != "ru" or helper("status")["targets"]:
+            raise RuntimeError("Preview changed project or used the wrong language")
         install.install(workspace, client, True)
         if (
             not discover(client, workspace, env)
             or helper("status")["settings"]["language"] != "fr"
             or helper("find", "Example")["id"] != found["id"]
+            or helper("find", "Example")["data"]["day"] != "2024-04-03"
+            or helper("import", *arguments)["copies"] != 1
+            or helper("preview", *options) != preview
         ):
             raise RuntimeError("Upgrade or resume failed")
+        helper("undo", found["id"], "--reason", "Revisit date")
+        if not helper("queue")["items"]:
+            raise RuntimeError("Undo did not restore the review item")
         print(client, "restarted discovery and scripted helper workflow passed")
 
 

@@ -15,13 +15,14 @@ if sys.version_info < (3, 11):
     sys.exit("Python 3.11 or later is required. See references/setup.md.")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from health_data import documents, intake, records, release, summary
+from health_data import documents, intake, records, release, review, summary
 from health_data.core import (
     DEFAULT,
     connect,
     encode,
     log,
     require,
+    require_screened,
     resume,
     settings,
     status,
@@ -37,6 +38,16 @@ def obj(arg):
     return value
 
 
+def pairs(initial, values):
+    if not values:
+        return initial
+    result = dict(initial or {})
+    for key, value in values:
+        require(key not in result, "Specify each field only once")
+        result[key] = value
+    return result
+
+
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
@@ -50,6 +61,9 @@ def parser():
     p = command("doctor", "Check Python, local PDF and OCR tools and zone data")
     p.add_argument("--ocr", default="eng")
     p.add_argument("--timezone", default="UTC")
+    p = command("wizard", "Start or resume a local terminal walkthrough")
+    p.add_argument("input", nargs="?")
+    p.add_argument("--language", choices=["ru", "en"])
     for action in ("init", "configure"):
         p = command(
             action,
@@ -59,9 +73,19 @@ def parser():
         )
         for key in DEFAULT:
             p.add_argument("--" + key.replace("_", "-"))
-    command("status", "Read preferences, counts and release pointers")
+    p = command("status", "Read preferences, counts and release pointers")
+    p.add_argument(
+        "--brief", action="store_true", help="Hide the subject and private destination names"
+    )
     command("history", "Read processing history")
     command("documents", "Show sources, coverage, errors and snapshot comparisons")
+    p = command(
+        "queue", "Page through pending decisions and warnings without source text by default"
+    )
+    p.add_argument("--document")
+    p.add_argument("--snippets", action="store_true")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--offset", type=int, default=0)
     for action in ("inventory", "import", "refresh"):
         p = command(
             action,
@@ -77,6 +101,9 @@ def parser():
             p.add_argument("--names", action="store_true", help="Include private names and hashes")
             continue
         if action == "import":
+            p.add_argument(
+                "--summary", action="store_true", help="One batch report without filenames"
+            )
             p.add_argument("--batch", required=True)
             p.add_argument("--source", required=True)
             p.add_argument("--received", default=date.today().isoformat())
@@ -92,6 +119,7 @@ def parser():
         else:
             p.add_argument("--document")
         p.add_argument("--map", type=obj, help="Map source fields with a JSON object or @file")
+        p.add_argument("--column", nargs=2, action="append", metavar=("FIELD", "HEADER"))
         p.add_argument("--ocr-pages", nargs="+", help="PDF page numbers or all")
     p = command("snapshot", "Resolve a pending full export comparison")
     p.add_argument("document")
@@ -122,21 +150,34 @@ def parser():
     p = command("correct", "Append a correction without modifying the original record")
     p.add_argument("record")
     p.add_argument("--set", type=obj, default={})
+    p.add_argument("--field", nargs=2, action="append", metavar=("FIELD", "VALUE"))
     p.add_argument("--reason", required=True)
     p.add_argument("--visually-verified", action="store_true")
-    for action in ("summary", "trend", "export"):
+    for action in ("acknowledge", "undo"):
+        p = command(
+            action,
+            "Acknowledge a warning"
+            if action == "acknowledge"
+            else "Undo a record edit or document decision",
+        )
+        p.add_argument("id")
+        p.add_argument("--reason", required=True)
+    for action in ("summary", "trend", "export", "preview"):
         p = command(
             action,
             {
                 "summary": "Daily or hourly source-aware device summaries",
                 "trend": "Monthly gaps and changes for a metric",
                 "export": "Stage and verify a local upload set",
+                "preview": "Validate an exact local selection without keeping a release",
             }[action],
         )
         p.add_argument("--from", dest="start", required=action == "trend")
         p.add_argument("--to", dest="end", required=action == "trend")
         p.add_argument("--source-id")
-        if action == "export":
+        if action in ("export", "preview"):
+            if action == "export":
+                p.add_argument("--expect-preview", help="Stop if the proposed release changed")
             p.add_argument("--target", required=True, help="Destination alias")
             p.add_argument("--profile", choices=release.PROFILES["profiles"], required=True)
             p.add_argument("--plan", default="")
@@ -165,7 +206,11 @@ def parser():
 def perform(a, root, db):
     cmd = a.command
     if cmd == "init" or cmd == "status":
-        yield status(db)
+        overview = status(db)
+        if cmd == "status" and a.brief:
+            overview["subject_set"] = bool(overview["settings"].pop("subject"))
+            overview["destination_count"] = len(overview.pop("targets"))
+        yield overview
     elif cmd == "configure":
         old = settings(db)
         updates = {k: v for k, v in vars(a).items() if k in DEFAULT and v is not None}
@@ -191,15 +236,36 @@ def perform(a, root, db):
     elif cmd == "inventory":
         yield from intake.inventory(root, db, a.inputs, a.names)
     elif cmd == "import":
-        yield from intake.ingest(
-            root, db, a.inputs, a.source, a.batch, a.received, a.series, a.map, a.ocr_pages
+        require_screened(db)
+        results = intake.ingest(
+            root,
+            db,
+            a.inputs,
+            a.source,
+            a.batch,
+            a.received,
+            a.series,
+            pairs(a.map, a.column),
+            a.ocr_pages,
         )
+        if a.summary:
+            yield review.report(results, a.source, a.batch)
+        else:
+            yield from results
     elif cmd == "refresh":
-        require(a.document or not (a.map or a.ocr_pages), "Specify a document for mapping or OCR")
-        yield from intake.refresh(root, db, a.document, a.map, a.ocr_pages)
+        mapping = pairs(a.map, a.column)
+        require(
+            a.document or not (mapping is not None or a.ocr_pages),
+            "Specify a document for mapping or OCR",
+        )
+        yield from intake.refresh(root, db, a.document, mapping, a.ocr_pages)
+    elif cmd == "queue":
+        yield review.queue(db, a.document, a.snippets, a.limit, a.offset, root)
     elif cmd == "snapshot":
+        require_screened(db)
         yield intake.select_snapshot(db, a.document, a.action)
     elif cmd == "version":
+        require_screened(db)
         yield intake.decide_version(db, a.document, a.action, a.previous)
     elif cmd == "documents":
         yield from records.documents(db)
@@ -210,7 +276,15 @@ def perform(a, root, db):
             db, a.query, a.kind, a.document, a.all_rows, cmd == "review", a.limit
         )
     elif cmd == "correct":
-        yield records.correct(db, a.record, a.set, a.reason, a.visually_verified)
+        yield records.correct(db, a.record, pairs(a.set, a.field), a.reason, a.visually_verified)
+    elif cmd == "acknowledge":
+        yield records.acknowledge(db, a.id, a.reason)
+    elif cmd == "undo":
+        require_screened(db)
+        if len(a.id) == 64:
+            yield intake.undo_decision(db, a.id, a.reason)
+        else:
+            yield records.undo_edit(db, a.id, a.reason)
     elif cmd == "evidence":
         yield records.evidence(root, db, a.record, a.release)
     elif cmd == "trace":
@@ -221,8 +295,9 @@ def perform(a, root, db):
         yield from summary.aggregate(db, a.start, a.end, a.metric, a.source_id, a.hourly, a.trace)
     elif cmd == "trend":
         yield from summary.trend(db, a.start, a.end, a.metric, a.source_id)
-    elif cmd == "export":
-        yield release.build(
+    elif cmd in ("preview", "export"):
+        build = release.preview if cmd == "preview" else release.build
+        yield build(
             root,
             db,
             a.target,
@@ -239,6 +314,7 @@ def perform(a, root, db):
             a.attach,
             a.source_id,
             a.wording,
+            expected=getattr(a, "expect_preview", None),
         )
     elif cmd == "confirm":
         yield release.confirm(root, db, a.target, a.release)
@@ -249,6 +325,16 @@ def main():
     csv.field_size_limit(64 * 1024**2)
     sys.stdout.reconfigure(encoding="utf-8")
     a = parser().parse_args()
+    if a.command == "wizard":
+        from health_data.wizard import start
+
+        if not sys.stdin.isatty():
+            sys.stdin.reconfigure(encoding="utf-8")
+        try:
+            start(a.project, a.input, a.language)
+        except (EOFError, KeyboardInterrupt):
+            print()
+        return
     if a.command == "doctor":
         print(encode(documents.doctor(a.ocr, a.timezone)))
         return
@@ -267,6 +353,8 @@ def main():
             "snapshot",
             "version",
             "correct",
+            "acknowledge",
+            "undo",
             "export",
             "confirm",
         )

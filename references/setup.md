@@ -67,3 +67,9 @@ python3 -I install.py claude --user
 For a single workspace, substitute `--workspace "path to an existing workspace"` for `--user`. Codex discovers .agents/skills/health-data-skill and Claude Code discovers .claude/skills/health-data-skill. Open a fresh session in that workspace. Try `$health-data-skill` in Codex or `/health-data-skill` in Claude Code. If a custom interpreter is needed, tell the client its path. To update a managed installation, rerun the installer from a fresh download with the same destination and `--upgrade`. Changed files block replacement. The installer never upgrades private projects.
 
 Run `doctor` from the installed folder with your OCR languages and time zone. Inspect the actions array, then test a synthetic report before sharing personal information. Machine-readable commands are in [commands.md](commands.md).
+
+## Upgrade an existing project
+
+Use the managed installer with `--upgrade` for each client and restart it. Keep the private project in its original location. Run `status "PROJECT" --brief`. A positive needs_refresh means the project contains records indexed before the current ownership checks. Run `refresh "PROJECT"` with the new helper. The wizard also offers this step. If a dependency is missing, restore the required tools or language packs and retry.
+
+Review skipped rows and unresolved ownership with `queue`. Earlier releases stay on disk and can include data outside the current selection. Review old upload folders and rebuild before sharing. The helper leaves the last user-confirmed upload unchanged. Use this version for subsequent writes to the project. Older helpers cannot interpret the new history entries.

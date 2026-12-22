@@ -22,6 +22,8 @@ FILES = (
     "references/method.md",
     "references/profiles.json",
     "references/wording.json",
+    "references/wording.ru.json",
+    "references/terminal.json",
     "scripts/health.py",
     "scripts/health_data/__init__.py",
     "scripts/health_data/schema.sql",
@@ -32,6 +34,8 @@ FILES = (
     "scripts/health_data/devices.py",
     "scripts/health_data/intake.py",
     "scripts/health_data/records.py",
+    "scripts/health_data/review.py",
+    "scripts/health_data/wizard.py",
     "scripts/health_data/summary.py",
     "scripts/health_data/release.py",
 )

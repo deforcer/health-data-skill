@@ -20,18 +20,33 @@ from .core import (
 from .devices import check_device
 
 
+def live_edits(db, rid, limit=None):
+    """Replay undo entries without changing evidence visible to previous releases."""
+    active = []
+    for edit in db.execute("SELECT * FROM edits WHERE record=? ORDER BY seq", (rid,)):
+        if limit is not None and edit["seq"] > limit:
+            break
+        if json.loads(edit["changes"]).get("_undo"):
+            require(active, "Invalid edit history")
+            active.pop()
+        else:
+            active.append(edit)
+    return active
+
+
 def effective(db, row, prefs, edited=True, edit_limit=None):
     data = json.loads(row["body"])
     problems = json.loads(row["issues"])
     state = "unverified"
     if row["kind"] != "device" or edited:
-        for edit in db.execute("SELECT * FROM edits WHERE record=? ORDER BY seq", (row["id"],)):
-            if edit_limit is not None and edit["seq"] > edit_limit:
-                break
+        for edit in live_edits(db, row["id"], edit_limit):
             if edit["raw_hash"] != uid(row["raw"]):
                 problems.append("source fragment changed, review earlier correction")
                 continue
-            data.update(json.loads(edit["changes"]))
+            changes = json.loads(edit["changes"])
+            if "_review" in changes:
+                continue
+            data.update(changes)
             state = "visually_verified" if edit["verified"] else "corrected"
         if row["kind"] in ("clinical", "event"):
             extra = [i for i in problems if i.startswith("source fragment")]
@@ -73,13 +88,43 @@ def correct(db, rid, changes, reason, verified=False):
         (changes or verified) and reason.strip(),
         "Specify a correction or verification and its reason",
     )
+    return append_edit(db, row, changes, reason, "correct", verified)
+
+
+def append_edit(db, row, changes, reason, action, verified=False):
+    require(reason.strip(), "Provide a reason for the decision")
+    rid = row["id"]
     before = effective(db, row, settings(db))["data"]
     db.execute(
         "INSERT INTO edits(record,changed,reason,prior,changes,verified,raw_hash) VALUES (?,?,?,?,?,?,?)",
         (rid, stamp(), reason, encode(before), encode(changes), int(verified), uid(row["raw"])),
     )
-    log(db, "correct", rid)
+    log(db, action, rid)
     return effective(db, row, settings(db))
+
+
+def undo_edit(db, rid, reason):
+    require_screened(db)
+    row = db.execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
+    edits = live_edits(db, rid)
+    require(row and edits, "No current edit to undo")
+    return append_edit(db, row, {"_undo": edits[-1]["seq"]}, reason, "undo")
+
+
+def issue_key(entry):
+    return uid(entry["issues"], entry["data"], entry.get("possible_repeats"))
+
+
+def acknowledge(db, rid, reason):
+    require_screened(db)
+    row = db.execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
+    require(row, "Choose an existing record")
+    item = next((r for r in rows(db, [row["kind"]], row["document"]) if r["id"] == rid), None)
+    require(
+        item and item["issues"] and not item.get("acknowledged"), "Select an outstanding warning"
+    )
+    append_edit(db, row, {"_review": issue_key(item)}, reason, "acknowledge")
+    return dict(id=rid, acknowledged=True, issues=item["issues"])
 
 
 def evidence(root, db, rid, release_id=None):
@@ -230,6 +275,10 @@ def rows(db, kinds=("clinical", "event", "text", "device"), doc=None, group_scop
             if decision:
                 entry["issues"].append(decision[0])
                 entry["analysis_primary"] = 0
+        if entry["issues"] and row["id"] in edited:
+            edits = live_edits(db, row["id"])
+            if edits and json.loads(edits[-1]["changes"]).get("_review") == issue_key(entry):
+                entry["acknowledged"] = True
         yield entry
 
 

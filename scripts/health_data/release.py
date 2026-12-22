@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import VERSION
 from .core import (
     METHOD,
     ROOT,
@@ -191,13 +192,32 @@ def flatten(entry):
     return {**data, **{k: v for k, v in entry.items() if k != "data"}}
 
 
-def selected(db, kind, start, end, excluded, documents, report, source, traces):
+def count_input(usage, doc, day, issues, n=1, locator=""):
+    info = usage.setdefault(doc, dict(rows=0, flagged=0, pages={}, first=None, last=None))
+    info["rows"] += n
+    if issues:
+        info["flagged"] += n
+    page = re.match(r"page:(\d+)", locator)
+    if page:
+        info["pages"][int(page[1])] = True
+    if day:
+        info["first"] = min(info["first"] or day, day)
+        info["last"] = max(info["last"] or day, day)
+
+
+def selected(db, kind, start, end, excluded, documents, report, source, traces, usage):
     if kind == "summary":
         for rec in aggregate(db, start, end, source=source, trace=True):
             if "coverage" in rec:
                 report.update(rec)
             else:
                 ids = rec.pop("input_ids")
+                for doc, n in db.execute(
+                    """SELECT document,count(*) FROM records
+                          WHERE id IN (SELECT value FROM json_each(?)) GROUP BY document""",
+                    (encode(ids),),
+                ):
+                    count_input(usage, doc, rec["bucket"], rec["issues"], n)
                 traces.write(encode(dict(selection=rec["selection"], input_ids=ids)) + "\n")
                 yield rec
         return
@@ -226,6 +246,7 @@ def selected(db, kind, start, end, excluded, documents, report, source, traces):
         if (start or end) and not within(day, start, end):
             excluded[kind + ("_outside_period" if day else "_undated")] += 1
             continue
+        count_input(usage, row["document"], day, row["issues"], locator=row["locator"])
         yield flatten(row)
 
 
@@ -246,7 +267,11 @@ def wording_for(db, language, wording):
             "SELECT detail FROM history WHERE operation='wording' AND json_extract(detail,'$.language')=? ORDER BY seq DESC LIMIT 1",
             (language,),
         ).fetchone()
-        return json.loads(result[0]) if result else ENGLISH
+        if result:
+            return json.loads(result[0])
+        if language.lower().split("-")[0] == "ru":
+            return json.loads((ROOT / "references" / "wording.ru.json").read_text(encoding="utf-8"))
+        return ENGLISH
     require(
         set(wording) == set(ENGLISH) and wording["language"] == language,
         "Use a complete wording template in the report language",
@@ -478,7 +503,7 @@ def category_key(db, kind, prefs, config, selection, documents):
         if k in ("formats", "tokens", "file_bytes", "csv_bytes")
     }
     return uid(
-        METHOD,
+        VERSION,
         kind,
         inputs,
         last_edit,
@@ -537,6 +562,16 @@ def confirm(root, db, target, release):
     return dict(destination=target, confirmed=release)
 
 
+def preview(root, db, *args, **kwargs):
+    """Validate the actual bytes but discard translated wording and legacy pointer migration too."""
+    db.execute("SAVEPOINT preview")
+    try:
+        return build(root, db, *args, **kwargs, propose=True)
+    finally:
+        db.execute("ROLLBACK TO preview")
+        db.execute("RELEASE preview")
+
+
 def build(
     root,
     db,
@@ -554,6 +589,9 @@ def build(
     attachments=None,
     source=None,
     wording=None,
+    *,
+    propose=False,
+    expected=None,
 ):
     period(start, end)
     require_screened(db)
@@ -632,9 +670,11 @@ def build(
         excluded = Counter()
         coverage = {}
         keys = {}
+        usage = {kind: {} for kind in cats}
         for kind in cats:
             keys[kind] = category_key(db, kind, prefs, config, selection, documents)
             if package.reuse(kind, keys[kind], current):
+                usage[kind] = current[1]["usage"][kind]
                 excluded.update(
                     {k: v for k, v in current[1]["excluded"].items() if k.startswith(kind + "_")}
                 )
@@ -647,14 +687,36 @@ def build(
                     package.table(
                         kind,
                         selected(
-                            db, kind, start, end, excluded, documents, coverage, source, traces
+                            db,
+                            kind,
+                            start,
+                            end,
+                            excluded,
+                            documents,
+                            coverage,
+                            source,
+                            traces,
+                            usage[kind],
                         ),
                     )
             else:
                 package.table(
                     kind,
-                    selected(db, kind, start, end, excluded, documents, coverage, source, None),
+                    selected(
+                        db,
+                        kind,
+                        start,
+                        end,
+                        excluded,
+                        documents,
+                        coverage,
+                        source,
+                        None,
+                        usage[kind],
+                    ),
                 )
+            for info in usage[kind].values():
+                info["pages"] = sorted(info["pages"])
         trace_hash = digest(stage / "trace.jsonl") if "summary" in cats else None
         if attachments:
             keys["pdf"] = uid(METHOD, attachments, config["limits"])
@@ -664,6 +726,7 @@ def build(
             require(digest(path) == doc, "PDF integrity check failed")
             if not reuse_pdf:
                 package.attach(path, doc)
+            usage.setdefault("pdf", {})[doc] = dict(first_page=1, last_page=pages(path))
         package.index(selection)
         n = len(package.files)
         total = sum(v["bytes"] for v in package.files.values())
@@ -677,6 +740,8 @@ def build(
             f"Needs {total + occupied_bytes} bytes including occupied space. Narrow selection or increase total capacity.",
         )
         manifest = dict(
+            version=VERSION,
+            usage=usage,
             destination=target,
             profile=config,
             selection=selection,
@@ -699,6 +764,46 @@ def build(
         manifest["wording"] = uid(package.wording)
         manifest["instructions_language"] = package.wording["language"]
         release = uid(manifest)
+        if propose:
+            warnings = ["Dates, health facts and document fingerprints can identify a person."]
+            if "text" in cats:
+                warnings.append("Free text may contain names or contact details.")
+            if attachments:
+                warnings.append(
+                    "Attachments include every visible page, including printed identifiers."
+                )
+            if (
+                any(review.values())
+                or excluded
+                or any(v.get("flagged") for c in usage.values() for v in c.values())
+            ):
+                warnings.append("Check exclusions, flagged rows and document coverage.")
+            if changes["remove_before_upload"]:
+                warnings.append("Replacement temporarily exceeds capacity.")
+            return dict(
+                preview=release,
+                destination=target,
+                profile=config,
+                selection=selection,
+                usage=usage,
+                files=n,
+                bytes=total,
+                contents=package.files,
+                excluded=dict(excluded),
+                review=dict(review),
+                coverage=coverage,
+                capacity=capacity,
+                changes=changes,
+                baseline=manifest["baseline"],
+                warnings=warnings,
+                instructions_language=manifest["instructions_language"],
+                uploaded=False,
+                sensitive=True,
+            )
+        require(
+            expected is None or expected == release,
+            "Selection, evidence or destination changed. Preview again before exporting.",
+        )
         (stage / "manifest.json").write_text(encode(manifest) + "\n", encoding="utf-8")
         (stage / "INSTRUCTIONS.txt").write_text(
             package.wording["instructions"] + "\n" + json.dumps(changes, indent=2) + "\n",

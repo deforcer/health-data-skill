@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from .core import require
+from .identity import OwnershipError, owner_label
 
 ALIASES = {
     "test": "test|test name|analyte|name|component|показатель|исследование|анализ|наименование|наименование исследования",
@@ -22,7 +23,7 @@ ALIASES = {
     "method": "method|метод",
     "flag": "flag|flags|отклонение|флаг",
     "comment": "comments|comment|notes|комментарий|примечание",
-    "person": "person|person id|personid|patient|patient id|patientid|subject|user|user id|userid|name of patient|пациент|фио|ид пациента|patient name",
+    "person": "person",
     "event": "event|event type|событие|тип события",
     "scope": "scope|description|описание",
     "assertion": "assertion|basis|основание",
@@ -135,13 +136,17 @@ def header(columns, mapping):
         "Map canonical fields to source headers",
     )
     selected = {}
+    require(len(set(mapping.values())) == len(mapping), "Map each column at most once")
     for i, label in enumerate(columns):
-        key = NAMES.get(clean(label))
+        subject = owner_label(label)
+        key = "person" if subject else NAMES.get(clean(label))
+        if subject == "uncertain" and mapping.get("person") != label:
+            raise OwnershipError(f"Review owner column {i + 1}. Map it to person before import.")
         override = next((k for k, v in mapping.items() if v == label), None)
         if key == "person" and (
             override not in (None, "person") or mapping.get("person", label) != label
         ):
-            raise ValueError("Cannot remap identity column")
+            raise OwnershipError("Cannot remap identity column")
         if override or (key and key not in mapping):
             selected[i] = override or key
     require(all(v in columns for v in mapping.values()), "Missing mapped header")
@@ -170,9 +175,10 @@ def tabular(ctx, rows, prefix, method, mapping):
                     ctx.skip("unmapped identity header")
                     continue
             if {"test", "result"} <= keys or "event" in keys:
-                require(identity_column is None or "person" in keys, "Mixed ownership in table")
+                if identity_column is not None and "person" not in keys:
+                    raise OwnershipError("Mixed ownership in table")
                 selected = candidate
-                kind = "clinical" if "test" in keys else "event"
+                kind = "clinical" if {"test", "result"} <= keys else "event"
                 width = len(values)
                 continue
         if identity_column is not None and (
@@ -221,9 +227,11 @@ def page(ctx, loc, raw, method, warnings):
     if not raw.strip():
         ctx.add("text", loc, "", {}, warnings + ["no readable text"], method)
         return
-    identity = re.findall(
-        r"(?im)^\s*(?:пациент|фио|patient(?: id| name)?|person|subject)\s*[:=]\s*([^\n\r]+)", raw
-    )
+    identity = []
+    for key, value in re.findall(r"(?m)^[ \t]*([^:=;\n\r|]{1,128})[:=]([^\n\r]*)", raw):
+        label = owner_label(key)
+        if label:
+            identity.append(value.strip() if label == "known" else "")
     if identity:
         ctx.foreign_page = any(not ctx.belongs(name.strip()) for name in identity)
     if ctx.foreign_page:
@@ -237,10 +245,10 @@ def page(ctx, loc, raw, method, warnings):
         return re.split(r" {2,}", line.strip())
 
     for i, line in enumerate(lines):
-        h = {NAMES.get(clean(v)) for v in columns(line)}
+        h = {"person" if owner_label(v) else NAMES.get(clean(v)) for v in columns(line)}
         if {"test", "result"} <= h or "event" in h:
             if "person" in h or any(
-                "person" in {NAMES.get(clean(v)) for v in columns(t)} for t in lines[i + 1 :]
+                any(owner_label(v) for v in columns(t)) for t in lines[i + 1 :]
             ):
                 # Keep the header and selected records only for a mixed table.
                 if i:
@@ -252,10 +260,10 @@ def page(ctx, loc, raw, method, warnings):
                 ((n, columns(t), t) for n, t in enumerate(lines[i:], i + 1)),
                 loc + "/line:",
                 method,
-                {},
+                ctx.options["map"],
             )
             return
-        if "person" in h:
+        if "person" in h and not (":" in line or "=" in line):
             ctx.skip("unmapped identity table")
             return
     ctx.add(

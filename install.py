@@ -27,6 +27,7 @@ FILES = (
     "scripts/health_data/schema.sql",
     "scripts/health_data/core.py",
     "scripts/health_data/clinical.py",
+    "scripts/health_data/identity.py",
     "scripts/health_data/documents.py",
     "scripts/health_data/devices.py",
     "scripts/health_data/intake.py",

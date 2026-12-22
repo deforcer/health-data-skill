@@ -26,7 +26,7 @@ DEFAULT = dict(
     subject="",
     fitbit_zone="",
 )
-METHOD = "1.0.0"
+METHOD = "1.0.0-rc.2"
 
 
 def require(condition, message):
@@ -197,9 +197,28 @@ def resume(root, db):
     )
 
 
+def destinations(db):
+    for r in db.execute("SELECT * FROM targets ORDER BY name"):
+        provider, _, alias = r["name"].rpartition(":")
+        yield dict(dict(r), name=alias, provider=provider or "legacy")
+
+
+def legacy_count(db):
+    return db.execute("""SELECT count(*) FROM documents
+        WHERE state<>'review' AND json_extract(coverage,'$.parser') IS NULL""").fetchone()[0]
+
+
+def require_screened(db):
+    require(
+        not legacy_count(db),
+        "Run refresh to check ownership in this older project before reading or exporting records.",
+    )
+
+
 def status(db):
     return dict(
         version=VERSION,
+        needs_refresh=legacy_count(db),
         settings=settings(db),
         states=dict(db.execute("SELECT state,count(*) FROM documents GROUP BY state")),
         records=dict(
@@ -207,7 +226,7 @@ def status(db):
                 "SELECT kind,count(*) FROM records JOIN documents ON document=documents.id WHERE state='active' GROUP BY kind"
             )
         ),
-        targets=[dict(r) for r in db.execute("SELECT * FROM targets")],
+        targets=list(destinations(db)),
         last=db.execute("SELECT operation FROM history ORDER BY seq DESC LIMIT 1").fetchone()[0],
     )
 

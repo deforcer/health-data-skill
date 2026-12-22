@@ -96,6 +96,10 @@ def parser():
     p = command("snapshot", "Resolve a pending full export comparison")
     p.add_argument("document")
     p.add_argument("action", choices=("replace", "combine", "skip"))
+    p = command("version", "Resolve a changed file with the same source and relative name")
+    p.add_argument("document")
+    p.add_argument("action", choices=("replace", "separate", "skip"))
+    p.add_argument("--previous")
     for action in ("find", "review"):
         p = command(
             action, "Search active results" if action == "find" else "Inspect unresolved issues"
@@ -107,6 +111,7 @@ def parser():
         p.add_argument("--limit", type=int, default=30)
     p = command("evidence", "Locate original, raw fragment, origins and corrections")
     p.add_argument("record")
+    p.add_argument("--release", help="Read the extraction and corrections used at release time")
     p = command("trace", "Recover the input IDs for a released summary")
     p.add_argument("release")
     p.add_argument("selection")
@@ -171,6 +176,11 @@ def perform(a, root, db):
             "Create a separate project for another person",
         )
         updated = validate({**old, **updates})
+        if updated["ocr"] != old["ocr"]:
+            require(
+                set(updated["ocr"].split("+")) <= set(documents.languages()),
+                "OCR languages unavailable. Run doctor before changing the setting.",
+            )
         db.execute("UPDATE settings SET body=?", (encode(updated),))
         log(db, cmd, updates)
         changed = list(intake.refresh(root, db))
@@ -189,6 +199,8 @@ def perform(a, root, db):
         yield from intake.refresh(root, db, a.document, a.map, a.ocr_pages)
     elif cmd == "snapshot":
         yield intake.select_snapshot(db, a.document, a.action)
+    elif cmd == "version":
+        yield intake.decide_version(db, a.document, a.action, a.previous)
     elif cmd == "documents":
         yield from records.documents(db)
     elif cmd in ("find", "review"):
@@ -200,7 +212,7 @@ def perform(a, root, db):
     elif cmd == "correct":
         yield records.correct(db, a.record, a.set, a.reason, a.visually_verified)
     elif cmd == "evidence":
-        yield records.evidence(root, db, a.record)
+        yield records.evidence(root, db, a.record, a.release)
     elif cmd == "trace":
         yield release.trace(root, a.release, a.selection)
     elif cmd == "timeline":
@@ -253,6 +265,7 @@ def main():
             "import",
             "refresh",
             "snapshot",
+            "version",
             "correct",
             "export",
             "confirm",

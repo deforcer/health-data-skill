@@ -21,11 +21,13 @@ from .core import (
     original,
     period,
     require,
+    require_screened,
     settings,
     uid,
     zone,
 )
 from .documents import pages, raster_pdf
+from .identity import owner_label
 from .records import rows
 from .summary import aggregate, within
 
@@ -167,6 +169,10 @@ PRIVATE = re.compile(
 def value(v):
     if not isinstance(v, str):
         return encode(v)
+    if ":" in v or "=" in v:
+        for match in re.finditer(r"(?m)^([^:=;\r\n|]{1,128})[:=][^\r\n]*", v):
+            if owner_label(match.group(1)):
+                v = v.replace(match.group(0), "[redacted]")
     return PRIVATE.sub("[redacted]", v).replace("\x00", "")
 
 
@@ -198,6 +204,16 @@ def selected(db, kind, start, end, excluded, documents, report, source, traces):
     tz = zone(settings(db)["timezone"])
     for row in rows(db, [kind], group_scope=documents):
         d = row["data"]
+        if kind == "text" and not d.get("text", "").strip():
+            excluded["text_unreadable"] += 1
+            continue
+        if kind == "device" and not row.get("analysis_primary", 1):
+            excluded[
+                "device_superseded"
+                if "superseded" in row["issues"]
+                else "device_conflicting_revision"
+            ] += 1
+            continue
         if documents and row["document"] not in documents:
             excluded[kind + "_other_documents"] += 1
             continue
@@ -385,6 +401,23 @@ class Package:
         self.put("00-index." + fmt, data, len(lines), "index")
 
 
+def scope_target(root, db, provider, target):
+    """Separate RC1 pointers by the service stored in each local manifest."""
+    old = db.execute("SELECT * FROM targets WHERE name=?", (target,)).fetchone()
+    if old:
+        for field in ("current", "confirmed"):
+            if old[field]:
+                _, manifest = load(root, old[field])
+                key = manifest["profile"]["provider"] + ":" + target
+                db.execute(
+                    f"""INSERT INTO targets(name,{field}) VALUES (?,?)
+                     ON CONFLICT(name) DO UPDATE SET {field}=coalesce(targets.{field},excluded.{field})""",
+                    (key, old[field]),
+                )
+        db.execute("DELETE FROM targets WHERE name=?", (target,))
+    return provider + ":" + target
+
+
 def previous(root, db, target, field="confirmed"):
     row = db.execute("SELECT * FROM targets WHERE name=?", (target,)).fetchone()
     if not row or not row[field]:
@@ -494,12 +527,13 @@ def diff(new, base):
 def confirm(root, db, target, release):
     _, manifest = load(root, release)
     require(manifest["destination"] == target, "Wrong destination")
+    key = scope_target(root, db, manifest["profile"]["provider"], target)
     require(
-        db.execute("SELECT 1 FROM targets WHERE name=?", (target,)).fetchone(),
+        db.execute("SELECT 1 FROM targets WHERE name=?", (key,)).fetchone(),
         "Unknown destination",
     )
-    db.execute("UPDATE targets SET confirmed=? WHERE name=?", (release, target))
-    log(db, "user-confirmed", dict(destination=target, release=release))
+    db.execute("UPDATE targets SET confirmed=? WHERE name=?", (release, key))
+    log(db, "user-confirmed", dict(destination=key, release=release))
     return dict(destination=target, confirmed=release)
 
 
@@ -522,6 +556,7 @@ def build(
     wording=None,
 ):
     period(start, end)
+    require_screened(db)
     require(
         re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", target), "Use a short lowercase destination alias"
     )
@@ -530,6 +565,8 @@ def build(
     cats = sorted(set(include))
     documents = sorted(set(documents or []))
     attachments = sorted(set(attachments or []))
+    if attachments and not documents:
+        documents = list(attachments)
     require(
         not source or re.fullmatch("[a-f0-9]{24}", source),
         "Choose a source ID from a device record",
@@ -554,10 +591,12 @@ def build(
                 row["adapter"] == "pdf" and not json.loads(row["coverage"])["skipped"],
                 "Choose an in-scope single-person PDF without skipped pages",
             )
-    base = previous(root, db, target)
-    current = previous(root, db, target, "current")
+    target_key = scope_target(root, db, provider, target)
+    base = previous(root, db, target_key)
+    current = previous(root, db, target_key, "current")
     prefs = settings(db)
     review = Counter()
+    extractions = {}
     for row in db.execute("SELECT id,state,coverage FROM documents"):
         if documents and row["id"] not in documents:
             continue
@@ -566,6 +605,7 @@ def build(
             continue
         report = json.loads(row["coverage"])
         if any(report["records"].get("device" if kind == "summary" else kind) for kind in cats):
+            extractions[row["id"]] = report["content"]
             require(
                 digest(original(root, row["id"])) == row["id"],
                 "Source integrity check failed. Earlier release preserved.",
@@ -646,6 +686,9 @@ def build(
             trace_hash=trace_hash,
             review=dict(review),
             coverage=coverage,
+            extractions=extractions,
+            parse_settings={k: prefs[k] for k in ("order", "decimal", "fitbit_zone")},
+            last_edit=db.execute("SELECT coalesce(max(seq),0) FROM edits").fetchone()[0],
             total_bytes=total,
             occupied_bytes=occupied_bytes,
             method=METHOD,
@@ -668,9 +711,9 @@ def build(
         db.execute(
             """INSERT INTO targets(name,current) VALUES (?,?) ON CONFLICT(name)
                       DO UPDATE SET current=excluded.current""",
-            (target, release),
+            (target_key, release),
         )
-        log(db, "build", dict(destination=target, release=release))
+        log(db, "build", dict(destination=target_key, release=release))
         return dict(
             release=release,
             path="releases/" + release,

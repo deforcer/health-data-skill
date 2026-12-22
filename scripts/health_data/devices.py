@@ -9,6 +9,8 @@ from pathlib import PurePosixPath
 from xml.parsers import expat
 
 from .core import encode, require, uid, zone
+from .identity import OwnershipError
+from .identity import belongs_to_project as owner
 
 APPLE = {
     "HKQuantityTypeIdentifierStepCount": "steps",
@@ -17,23 +19,6 @@ APPLE = {
     "HKQuantityTypeIdentifierActiveEnergyBurned": "active_energy",
 }
 FITBIT = re.compile(r"steps-\d{4}-\d\d-\d\d\.json$", re.IGNORECASE)
-IDENTITY = {
-    "patientid",
-    "personid",
-    "userid",
-    "patient",
-    "person",
-    "subject",
-    "profileid",
-    "owner",
-    "memberid",
-}
-
-
-def owner(ctx, data):
-    return all(
-        ctx.belongs(str(v)) for k, v in data.items() if re.sub("[ _-]", "", k.lower()) in IDENTITY
-    )
 
 
 def timestamp(value, default_zone=""):
@@ -147,10 +132,9 @@ def apple(ctx, stream, prefix):
         depth += 1
         require(depth <= 64, "Excessive XML nesting")
         if depth == 1:
-            require(
-                tag == "HealthData" and owner(ctx, attrs),
-                "Expected a single-person Apple Health export",
-            )
+            require(tag == "HealthData", "Expected a single-person Apple Health export")
+            if not owner(ctx, attrs):
+                raise OwnershipError("Unrelated profile")
         if depth == 2:
             i += 1
             if tag in ("Record", "Workout"):
@@ -158,7 +142,8 @@ def apple(ctx, stream, prefix):
                 meta = {}
             elif tag == "Me":
                 people += 1
-                require(people == 1 and owner(ctx, attrs), "Multiple or unrelated profiles")
+                if people != 1 or not owner(ctx, attrs):
+                    raise OwnershipError("Multiple or unrelated profiles")
             elif tag != "ExportDate":
                 ctx.skip("unparsed Apple element " + tag[:48])
         if depth == 3 and current is not None and tag == "MetadataEntry":

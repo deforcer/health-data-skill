@@ -21,6 +21,7 @@ from .core import (
     settings,
     uid,
 )
+from .identity import OwnershipError
 
 TYPES = {
     ".pdf": "pdf",
@@ -125,6 +126,7 @@ class Context:
 
     def report(self):
         return dict(
+            parser=METHOD,
             records=dict(self.counts),
             skipped=dict(self.skips),
             warnings=dict(self.warnings),
@@ -184,6 +186,7 @@ def compare(db, doc, series):
     db.execute(
         """CREATE TEMP TABLE comparison AS
         SELECT r.id rid,r.document=? AS fresh, json_extract(body,'$.metric') metric,
+        json_extract(body,'$.source_id') src,
         coalesce(json_extract(body,'$.instant'),json_extract(body,'$.date_only')) t, json_extract(body,'$.fingerprint') fp,
         json_extract(body,'$.identity') ident, json_extract(body,'$.revision') rev
         FROM records r JOIN documents d ON r.document=d.id WHERE r.kind='device'
@@ -202,7 +205,7 @@ def compare(db, doc, series):
         0
     ]
     revisions = db.execute("""SELECT count(*) FROM comparison a WHERE fresh=0 AND ident<>'' AND EXISTS
-                  (SELECT 1 FROM comparison b WHERE b.fresh=1 AND b.ident=a.ident AND b.rev<>a.rev)""").fetchone()[
+                  (SELECT 1 FROM comparison b WHERE b.fresh=1 AND b.src=a.src AND b.ident=a.ident AND b.rev<>a.rev)""").fetchone()[
         0
     ]
     transfers = {}
@@ -256,7 +259,7 @@ def process(ctx, path, series, old_state=None):
                 if method.startswith("apple")
                 else ("fitbit" if ctx.adapter == "zip" else "")
             )
-        if old_state == "archived":
+        if old_state in ("archived", "version") and state == "active":
             state = old_state
         report = ctx.report()
         if state == "active" and ctx.counts["device"]:
@@ -276,11 +279,12 @@ def process(ctx, path, series, old_state=None):
         OverflowError,
     ) as exc:
         db.execute("ROLLBACK TO parse")
-        if old_state in ("active", "archived"):
+        if old_state in ("active", "archived") and not isinstance(exc, OwnershipError):
             raise ValueError("Reprocessing failed. Previous version preserved.") from exc
-        reason = str(exc)[:200] if type(exc) == ValueError else type(exc).__name__
+        reason = str(exc)[:200] if type(exc) in (ValueError, OwnershipError) else type(exc).__name__
         state = "review"
-        report = dict(error=reason, records={}, skipped={"unreadable file": 1})
+        issue = "identity needs review" if isinstance(exc, OwnershipError) else "unreadable file"
+        report = dict(parser=METHOD, error=reason, records={}, skipped={issue: 1})
     db.execute("RELEASE parse")
     key = cache_key(ctx.adapter, ctx.options, ctx.prefs)
     db.execute(
@@ -288,6 +292,52 @@ def process(ctx, path, series, old_state=None):
         (state, encode(report), series, encode(ctx.options), key, doc),
     )
     return dict(document=doc, state=state, coverage=report, series=series)
+
+
+def predecessors(db, doc):
+    return [
+        r[0]
+        for r in db.execute(
+            """SELECT DISTINCT prior.document FROM origins current
+            JOIN origins prior ON prior.source=current.source AND prior.path=current.path
+            JOIN documents d ON d.id=prior.document
+            WHERE current.document=? AND prior.document<>? AND d.state='active' ORDER BY prior.document""",
+            (doc, doc),
+        )
+    ]
+
+
+def flag_version(db, doc, result):
+    if result["state"] != "active" or result["coverage"]["records"].get("device"):
+        return
+    previous = predecessors(db, doc)
+    if previous:
+        result["state"] = "version"
+        result["coverage"]["previous"] = previous
+        db.execute(
+            "UPDATE documents SET state='version',coverage=? WHERE id=?",
+            (encode(result["coverage"]), doc),
+        )
+
+
+def decide_version(db, doc, action, previous=None):
+    row = db.execute("SELECT * FROM documents WHERE id=? AND state='version'", (doc,)).fetchone()
+    require(row and action in ("replace", "separate", "skip"), "Choose a pending document version")
+    candidates = predecessors(db, doc)
+    if action == "replace":
+        if not previous and len(candidates) == 1:
+            previous = candidates[0]
+        require(
+            previous in candidates and previous in json.loads(row["coverage"])["previous"],
+            "Choose one active predecessor explicitly or keep this document separately",
+        )
+        db.execute("UPDATE documents SET state='archived' WHERE id=?", (previous,))
+    else:
+        previous = None
+    state = "archived" if action == "skip" else "active"
+    db.execute("UPDATE documents SET state=? WHERE id=?", (state, doc))
+    log(db, "version", dict(document=doc, choice=action, previous=previous))
+    return dict(document=doc, state=state, archived=previous)
 
 
 def ingest(root, db, selected, source, batch, received, series="", mapping=None, ocr_pages=None):
@@ -322,12 +372,92 @@ def ingest(root, db, selected, source, batch, received, series="", mapping=None,
             )
             result["new_origin"] = bool(action.rowcount)
             if action.rowcount:
+                if not old:
+                    flag_version(db, doc, result)
                 log(
                     db,
                     "import",
                     dict(document=doc, source=source, batch=batch, state=result["state"]),
                 )
         yield result
+
+
+def verify_refresh(db, doc):
+    """Do not promote a partial extraction over readable evidence."""
+    for kind in ("clinical", "event", "device"):
+        before = db.execute("SELECT count(*) FROM old_rows WHERE kind=?", (kind,)).fetchone()[0]
+        now = db.execute(
+            "SELECT count(*) FROM records WHERE document=? AND kind=?", (doc, kind)
+        ).fetchone()[0]
+        require(
+            now >= before,
+            f"Refresh would reduce {kind} rows from {before} to {now}. Previous data retained.",
+        )
+    lost = db.execute(
+        """SELECT old.locator FROM old_rows old WHERE old.kind='text' AND length(trim(old.raw))>0
+        AND old.locator LIKE 'page:%' AND NOT EXISTS
+        (SELECT 1 FROM records r WHERE r.document=? AND r.kind='text'
+          AND (r.locator=old.locator OR (old.method NOT LIKE 'ocr@%' AND r.locator=old.locator||'/embedded'))
+          AND length(trim(r.raw,char(9)||char(10)||char(13)||' '))>0) LIMIT 1""",
+        (doc,),
+    ).fetchone()
+    if lost:
+        raise ValueError(
+            f"Unreadable {lost[0]} after refresh. Previous extraction retained. Check OCR tools and languages."
+        )
+    displaced = db.execute("""SELECT old.locator FROM old_rows old
+        JOIN edits e ON e.record=old.id LEFT JOIN records r ON r.id=old.id
+        WHERE r.id IS NULL OR old.raw<>r.raw LIMIT 1""").fetchone()
+    if displaced:
+        raise ValueError(
+            f"Refresh would detach a correction at {displaced[0]}. Previous extraction retained."
+        )
+
+
+def retry(root, db, row, options, path):
+    doc = row["id"]
+    before = json.loads(row["coverage"])
+    # Nested savepoints also protect callers using the library directly.
+    db.execute("SAVEPOINT renewal")
+    try:
+        db.execute("CREATE TEMP TABLE old_rows AS SELECT * FROM records WHERE document=?", (doc,))
+        db.execute("DELETE FROM records WHERE document=?", (doc,))
+        result = process(
+            Context(root, db, doc, row["adapter"], options), path, row["series"], row["state"]
+        )
+        report = result["coverage"]
+        legacy = not before.get("parser")
+        if row["state"] != "review":
+            # Previously unscreened personal data must not survive a positive ownership exclusion.
+            owner_exclusion = legacy and any(
+                "person" in s or "identity" in s for s in report.get("skipped", {})
+            )
+            if not owner_exclusion:
+                require(
+                    result["state"] != "review",
+                    "Refresh produced no usable records. Previous data retained.",
+                )
+                verify_refresh(db, doc)
+        if row["state"] == "version":
+            report["previous"] = before["previous"]
+            db.execute("UPDATE documents SET coverage=? WHERE id=?", (encode(report), doc))
+        if before.get("content") and not legacy and before["content"] != report.get("content"):
+            db.execute("""CREATE TABLE IF NOT EXISTS past_records(
+                extraction TEXT,id TEXT, document TEXT, locator TEXT,method TEXT,raw TEXT,
+                kind TEXT,body TEXT,issues TEXT,PRIMARY KEY(extraction,id))""")
+            db.execute(
+                "INSERT OR IGNORE INTO past_records SELECT ?,* FROM old_rows", (before["content"],)
+            )
+        if row["state"] == "review":
+            flag_version(db, doc, result)
+        db.execute("DROP TABLE temp.old_rows")
+        log(db, "refresh", result)
+    except BaseException:
+        db.execute("ROLLBACK TO renewal")
+        raise
+    finally:
+        db.execute("RELEASE renewal")
+    return result
 
 
 def refresh(root, db, document=None, mapping=None, ocr_pages=None):
@@ -350,16 +480,7 @@ def refresh(root, db, document=None, mapping=None, ocr_pages=None):
             continue
         path = original(root, doc)
         require(digest(path) == doc, "Original changed")
-        db.execute("DELETE FROM records WHERE document=?", (doc,))
-        result = process(
-            Context(root, db, doc, adapter, options), path, row["series"], row["state"]
-        )
-        require(
-            row["state"] != "active" or result["state"] == "active",
-            "Reprocessing would remove active document",
-        )
-        log(db, "refresh", result)
-        yield result
+        yield retry(root, db, row, options, path)
 
 
 def select_snapshot(db, doc, action):

@@ -1,10 +1,10 @@
 """Read models, repeat policies and append-only correction overlays."""
 
 import json
+from itertools import groupby
 
 from .clinical import FIELDS, normalize
 from .core import (
-    METHOD,
     digest,
     encode,
     log,
@@ -12,6 +12,7 @@ from .core import (
     origins,
     period,
     require,
+    require_screened,
     settings,
     stamp,
     uid,
@@ -19,12 +20,14 @@ from .core import (
 from .devices import check_device
 
 
-def effective(db, row, prefs, edited=True):
+def effective(db, row, prefs, edited=True, edit_limit=None):
     data = json.loads(row["body"])
     problems = json.loads(row["issues"])
     state = "unverified"
     if row["kind"] != "device" or edited:
         for edit in db.execute("SELECT * FROM edits WHERE record=? ORDER BY seq", (row["id"],)):
+            if edit_limit is not None and edit["seq"] > edit_limit:
+                break
             if edit["raw_hash"] != uid(row["raw"]):
                 problems.append("source fragment changed, review earlier correction")
                 continue
@@ -54,6 +57,7 @@ def effective(db, row, prefs, edited=True):
 
 
 def correct(db, rid, changes, reason, verified=False):
+    require_screened(db)
     row = db.execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
     require(row, "Select an existing record")
     allowed = {"text": {"text", "translation"}, "device": {"value", "unit", "start", "end"}}.get(
@@ -78,10 +82,41 @@ def correct(db, rid, changes, reason, verified=False):
     return effective(db, row, settings(db))
 
 
-def evidence(root, db, rid):
+def evidence(root, db, rid, release_id=None):
+    require_screened(db)
     row = db.execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
+    prefs = settings(db)
+    limit = None
+    if release_id:
+        from .release import load
+
+        _, manifest = load(root, release_id)
+        versions = manifest.get("extractions", {})
+        prefs.update(manifest.get("parse_settings", {}))
+        limit = manifest.get("last_edit")
+        if row:
+            current = json.loads(
+                db.execute(
+                    "SELECT coverage FROM documents WHERE id=?", (row["document"],)
+                ).fetchone()[0]
+            )
+            if versions.get(row["document"]) != current.get("content"):
+                row = None
+        if (
+            not row
+            and db.execute("SELECT 1 FROM sqlite_master WHERE name='past_records'").fetchone()
+        ):
+            row = next(
+                (
+                    r
+                    for r in db.execute("SELECT * FROM past_records WHERE id=?", (rid,))
+                    if versions.get(r["document"]) == r["extraction"]
+                ),
+                None,
+            )
+        require(row, "Evidence version unavailable for this release")
     require(row, "Unknown record ID")
-    out = effective(db, row, settings(db))
+    out = effective(db, row, prefs, edit_limit=limit)
     doc = row["document"]
     path = original(root, doc)
     require(digest(path) == doc, "Original failed integrity check")
@@ -91,7 +126,9 @@ def evidence(root, db, rid):
         original=path.relative_to(root).as_posix(),
         origins=origins(db, doc),
         edits=[
-            dict(r) for r in db.execute("SELECT * FROM edits WHERE record=? ORDER BY seq", (rid,))
+            dict(r)
+            for r in db.execute("SELECT * FROM edits WHERE record=? ORDER BY seq", (rid,))
+            if limit is None or r["seq"] <= limit
         ],
     )
 
@@ -110,10 +147,52 @@ def repeat_key(d):
     )
 
 
+def rank_devices(db, prefs, edited):
+    """Resolve revisions across the whole active source before filtering time or files."""
+    db.execute("DROP TABLE IF EXISTS temp.device_decisions")
+    db.execute("CREATE TEMP TABLE device_decisions(rid TEXT PRIMARY KEY, decision TEXT)")
+    items = db.execute("""SELECT r.*,json_extract(body,'$.source_id') src,
+                    json_extract(body,'$.identity') ident
+                    FROM records r JOIN documents d ON d.id=r.document
+                    WHERE state='active' AND kind='device' AND json_extract(body,'$.identity')<>''
+                    ORDER BY src,ident,r.id""")
+    for _, group in groupby(items, lambda row: (row["src"], row["ident"])):
+        members = []
+        for row in group:
+            d = effective(db, row, prefs, row["id"] in edited)["data"]
+            revision = d["revision"]
+            order = (
+                int(revision)
+                if revision.isascii() and revision.isdecimal() and len(revision) <= 18
+                else None
+            )
+            sign = tuple(
+                d.get(k)
+                for k in ("metric", "type", "value", "unit", "instant", "finish", "date_only")
+            )
+            members.append((row["id"], order, sign))
+        if len(members) < 2:
+            continue
+        comparable = all(item[1] is not None for item in members)
+        latest = max(item[1] for item in members) if comparable else None
+        current = {sign for _, order, sign in members if not comparable or order == latest}
+        for rid, order, sign in members:
+            if comparable and order < latest:
+                decision = "superseded"
+            elif len(current) > 1:
+                decision = "ambiguous revision"
+            else:
+                continue
+            db.execute("INSERT INTO device_decisions VALUES (?,?)", (rid, decision))
+
+
 def rows(db, kinds=("clinical", "event", "text", "device"), doc=None, group_scope=None):
+    require_screened(db)
     prefs = settings(db)
     edited = {r[0] for r in db.execute("SELECT DISTINCT record FROM edits")}
     repeats = {}
+    if "device" in kinds:
+        rank_devices(db, prefs, edited)
     if "clinical" in kinds:
         for row in db.execute("""SELECT r.* FROM records r JOIN documents d ON r.document=d.id
                                 WHERE state='active' AND kind='clinical' ORDER BY r.id"""):
@@ -144,13 +223,42 @@ def rows(db, kinds=("clinical", "event", "text", "device"), doc=None, group_scop
             entry.update(primary=primary, analysis_primary=int(primary == entry["id"]))
         elif row["kind"] == "text":
             d.setdefault("text", row["raw"])
+        elif row["kind"] == "device" and d.get("identity"):
+            decision = db.execute(
+                "SELECT decision FROM device_decisions WHERE rid=?", (entry["id"],)
+            ).fetchone()
+            if decision:
+                entry["issues"].append(decision[0])
+                entry["analysis_primary"] = 0
         yield entry
 
 
 def search(db, query="", kind=None, doc=None, all_rows=False, review=False, limit=30):
     n = 0
-    for entry in rows(db, [kind] if kind else ("clinical", "event", "text", "device"), doc):
-        if not all_rows and not review and not entry.get("analysis_primary", 1):
+
+    def matches():
+        yield from rows(db, [kind] if kind else ("clinical", "event", "text", "device"), doc)
+        prefs = settings(db)
+        for row in db.execute(
+            """SELECT r.* FROM records r JOIN documents d ON d.id=r.document
+                    WHERE d.state='version' AND (? IS NULL OR r.document=?)
+                    AND (? IS NULL OR r.kind=?) ORDER BY document,locator""",
+            (doc, doc, kind, kind),
+        ):
+            entry = effective(db, row, prefs)
+            if row["kind"] == "text":
+                entry["data"].setdefault("text", row["raw"])
+            entry["issues"].append("changed document awaiting version decision")
+            entry.update(state="version", analysis_primary=0)
+            yield entry
+
+    for entry in matches():
+        if (
+            entry.get("state") != "version"
+            and not all_rows
+            and not review
+            and not entry.get("analysis_primary", 1)
+        ):
             continue
         if review and not entry["issues"]:
             continue
@@ -189,7 +297,7 @@ def documents(db, review=False):
         report = json.loads(row["coverage"])
         if (
             review
-            and row["state"] not in ("pending", "review")
+            and row["state"] not in ("pending", "review", "version")
             and not report.get("skipped")
             and not report.get("warnings")
         ):
@@ -198,7 +306,7 @@ def documents(db, review=False):
             document=row["id"],
             bytes=row["bytes"],
             adapter=row["adapter"],
-            version=METHOD,
+            version=report.get("parser", "legacy"),
             state=row["state"],
             series=row["series"],
             coverage=report,

@@ -1,0 +1,3 @@
+# Python 3.11+ with sqlite3. Non-UTC zones require IANA data.
+# Systems without a zone database can also install tzdata explicitly.
+tzdata>=2024.1; sys_platform == "win32"

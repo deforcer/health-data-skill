@@ -1,0 +1,139 @@
+"""Install the same reviewed skill into either client, or build a reproducible ZIP."""
+
+import argparse
+import hashlib
+import json
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+NAME = "health-data-skill"
+CLIENTS = {"codex": ".agents", "claude": ".claude"}
+FILES = (
+    "LICENSE",
+    "SKILL.md",
+    "install.py",
+    "requirements.txt",
+    "references/setup.md",
+    "references/get-your-data.md",
+    "references/commands.md",
+    "references/method.md",
+    "references/profiles.json",
+    "references/wording.json",
+    "scripts/health.py",
+    "scripts/health_data/__init__.py",
+    "scripts/health_data/schema.sql",
+    "scripts/health_data/core.py",
+    "scripts/health_data/clinical.py",
+    "scripts/health_data/documents.py",
+    "scripts/health_data/devices.py",
+    "scripts/health_data/intake.py",
+    "scripts/health_data/records.py",
+    "scripts/health_data/summary.py",
+    "scripts/health_data/release.py",
+)
+RECEIPT = ".health-data-install.json"
+
+
+def checked(path):
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise ValueError("Installation paths must be regular files and directories")
+    return path
+
+
+def payload():
+    result = {}
+    for name in FILES:
+        path = checked(BASE / name)
+        if not path.resolve().is_relative_to(BASE):
+            raise ValueError("Package path escapes the skill")
+        result[name] = path.read_bytes()
+    return result
+
+
+def pack(file):
+    content = payload()
+    with zipfile.ZipFile(file, "x", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, data in sorted(content.items()):
+            info = zipfile.ZipInfo(NAME + "/" + name, (2026, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(file) as z:
+        if z.testzip() or len(z.namelist()) != len(FILES):
+            raise ValueError("Package verification failed")
+    return file
+
+
+def hashes(content):
+    return {name: hashlib.sha256(data).hexdigest() for name, data in content.items()}
+
+
+def install(workspace, client, upgrade):
+    workspace = checked(workspace.expanduser().absolute()).resolve()
+    if (
+        not workspace.is_dir()
+        or workspace.is_relative_to(BASE)
+        or (workspace / "health.sqlite3").exists()
+    ):
+        raise ValueError("Choose an existing workspace outside both the source and private archive")
+    parent = checked(checked(workspace / CLIENTS[client]) / "skills")
+    dest = checked(parent / NAME)
+    content = payload()
+    if dest.exists():
+        receipt = checked(dest / RECEIPT)
+        if not upgrade or not receipt.is_file():
+            raise ValueError("Already installed. Use --upgrade only for an installer-managed copy.")
+        actual = {
+            p.relative_to(dest).as_posix(): p.read_bytes()
+            for p in dest.rglob("*")
+            if checked(p).is_file() and p != receipt
+        }
+        if hashes(actual) != json.loads(receipt.read_text(encoding="utf-8")):
+            raise ValueError("Local files have changed. Preserve them and use a clean workspace.")
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        stage = Path(tmp) / "candidate"
+        backup = Path(tmp) / "old"
+        for name, data in content.items():
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        (stage / RECEIPT).write_text(json.dumps(hashes(content), sort_keys=True), encoding="utf-8")
+        if dest.exists():
+            dest.rename(backup)
+        try:
+            stage.rename(dest)
+        except BaseException:
+            if backup.exists():
+                backup.rename(dest)
+            raise
+    return dest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", nargs="?", choices=CLIENTS)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--workspace", type=Path)
+    target.add_argument("--user", action="store_true", help="Install under your home folder")
+    target.add_argument("--archive", type=Path, help="Create a new ZIP instead of installing")
+    parser.add_argument("--upgrade", action="store_true")
+    args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        parser.error("Use Python 3.11 or later")
+    if args.archive:
+        print(pack(args.archive))
+    elif args.client:
+        print(install(Path.home() if args.user else args.workspace, args.client, args.upgrade))
+    else:
+        parser.error("Choose codex or claude")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as exc:
+        sys.exit(str(exc))

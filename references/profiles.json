@@ -1,0 +1,27 @@
+{
+  "version": "2026-12-19.1",
+  "checked": "2026-12-19",
+  "profiles": {
+    "chatgpt": {
+      "plans": {"go":25,"plus":25,"pro":40,"business":40,"edu":40,"enterprise":40},
+      "limits": {"batch":10,"file_bytes":512000000,"csv_bytes":50000000,"tokens":2000000,"formats":["txt","csv","pdf"]},
+      "sources": ["https://help.openai.com/en/articles/10169521-projects-in-chatgpt","https://help.openai.com/en/articles/8555545-file-uploads-faq"],
+      "notes": "CSV capacity is approximate. Confirm storage, token and rate limits with the client. Include text for scans."
+    },
+    "claude": {
+      "limits":{"file_bytes":30000000,"pages":100,"formats":["txt","csv","pdf"]},
+      "sources":["https://support.claude.com/en/articles/8241126-upload-files-to-claude","https://support.claude.com/en/articles/11473015-retrieval-augmented-generation-rag-for-projects"],
+      "notes":"100 pages is the visual analysis budget. No fixed file count. Check context capacity and plan-dependent retrieval."
+    },
+    "perplexity": {
+      "limits":{"files":10000,"file_bytes":100000000,"total_bytes":5000000000,"formats":["txt","csv","pdf"]},
+      "sources":["https://www.perplexity.ai/help-center/en/articles/10352961-what-are-projects"],
+      "notes":"For project files only. Check available storage before replacement."
+    },
+    "custom": {
+      "limits":{},
+      "sources":[],
+      "notes":"User-supplied constraints. Confirm acceptance manually."
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # Health Data Skill — version 1.0 specification
 
-**Status, 19 December 2026.** Design ready for implementation. This document stands alone. The [README](README.md) and [source guide](references/get-your-data.md) are drafts. No working skill, importers, installation tests or cloud upload tests are included.
+**Status, 19 December 2026.** This is the version 1.0 design and acceptance specification. See the [README](README.md) for installation and the [verification record](VERIFICATION.md) for executed tests, coverage limits and outstanding checks. Acceptance criteria below describe the target.
 
 ## 1. Product and scope
 

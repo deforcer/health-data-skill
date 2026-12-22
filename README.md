@@ -2,38 +2,60 @@
 
 ### Русский
 
-Health Data Skill — проект скилла для Codex и Claude Code. Он поможет собрать анализы, выписки и данные о сне и активности в личный архив. Можно будет посмотреть, как менялся показатель, и открыть страницу с исходным результатом. Начать можно с одного документа, без часов или фитнес-приложения.
+Health Data Skill помогает собрать анализы, выписки, данные о сне и активности в личном архиве на компьютере. Спросите у Codex или Claude Code, как менялся показатель, и откройте страницу или строку с исходным результатом. Начать можно с одного документа, без часов и подписки на облачный проект.
 
-Работайте с архивом на своём компьютере или подготовьте выбранные данные для облачного ИИ-проекта. Общайтесь со скиллом на удобном вам языке, даже если документы составлены на других языках. Скилл пока в разработке.
+Скилл подготовит выбранные данные для ChatGPT, Claude, Perplexity или другого проекта. Вы проверяете файлы и загружаете их сами. Общайтесь на удобном языке. [Установка и зависимости для Windows, macOS и Linux](references/setup.md) · [Что проверено](VERIFICATION.md).
 
 ### English
 
-Health Data Skill is a planned skill for Codex and Claude Code. It will bring lab reports, clinical notes, sleep records and activity data into a personal archive. You’ll be able to follow a measurement over time and open the page where it was reported. You can start with one document, without a wearable or fitness app.
+Health Data Skill helps you organize reports, clinical notes, sleep and activity data in a personal archive on your computer. Ask Codex or Claude Code how a measurement changed and open the page or row behind the result. Start with one document, without a wearable or cloud project subscription.
 
-Work with the archive on your computer or prepare selected records for a cloud AI project. Use your preferred language, even when your records are in other languages. The skill is still in development.
+The skill can prepare selected data for ChatGPT, Claude, Perplexity or another project. You review and upload the files yourself. Use your preferred language. [Setup and dependencies for Windows, macOS and Linux](references/setup.md) · [What has been verified](VERIFICATION.md).
 
-## What you’ll be able to ask
+## Start with one report
 
-- “I use an Android phone and a watch. Help me find where my workouts are stored and how to export them.”
-- “Show my lab results by date. Keep the original units and link each result to the report.”
-- “I changed phones last year. Which months have sleep data, and where do the two exports overlap?”
-- “Prepare an activity summary for my cloud project. Leave out the original scans.”
+1. Download this repository or the installable skill ZIP and extract it. Open a terminal in the folder containing install.py. You can also ask your client to follow [the setup guide](references/setup.md) for your operating system.
+2. Check for Python 3.11 or later. Run one of the following commands. For Windows use the interpreter from [Windows setup](references/setup.md#windows-10-or-11). For a single workspace, replace `--user` with `--workspace "path to workspace"`.
+3. Open a new session and invoke `$health-data-skill` in Codex or `/health-data-skill` in Claude Code. Choose a separate folder for your archive. The skill does not need your legal name or account password.
 
-## How it will work
+| Client | Install for your user account |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) | `python3 -I install.py codex --user` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `python3 -I install.py claude --user` |
 
-1. **Choose your sources.** Start with documents, app exports or both. If you already have files, skip the export walkthrough. See the [guide to getting your data](references/get-your-data.md).
-2. **Build a private project.** Keep original files separate from the skill. Extract tables and text from PDFs, scans and photos. Review uncertain dates, unclear values and possible duplicates.
-3. **Explore your records.** Keep individual lab results intact. Summarize frequent measurements by day or hour in your chosen time zone. Trace each summary back to the records it used.
-4. **Update or share selectively.** Add new files without rebuilding the entire archive. Optionally prepare a package for ChatGPT Projects (Go or higher), Claude Projects, Perplexity Projects or a custom destination. Review the file list and upload it yourself.
+Try asking “I have a lab report. Show me what will stay on disk and how to count the files before you read any results.”
 
-## Privacy
+The [command guide](references/commands.md) also works directly in a terminal. The local helpers use Python and SQLite. Poppler handles PDFs. Tesseract and language packs handle scans and photos. Named time zones need IANA data, provided by the system or the tzdata package. Check your environment with `python3 -I scripts/health.py doctor --ocr eng --timezone Europe/Paris`.
 
-Keep personal files out of this repository, issues and pull requests. Use synthetic examples when reporting problems. Storing files locally does not guarantee offline processing. Check what your AI client sends to its model provider before opening sensitive records.
+## Explore and update
 
-## Project status
+| Ask the skill | What to expect |
+| --- | --- |
+| “Where can I download my history?” | A [source walkthrough](references/get-your-data.md) tailored to your app. Supported input layouts vary. |
+| “Show every result for this test with dates and source rows.” | A chronological list with original terms, reference intervals where present and unresolved date counts. |
+| “I have the same report twice. Which records are repeated?” | File hashes, intake origins and a separate choice about grouping equal results. |
+| “Which months lack sleep records?” | Observed days, gaps and changes of source within your requested period. |
+| “Add this export. The new phone may only have recent data.” | A comparison with your active full export before replacement. |
+| “What do I replace in my Claude project?” | A local set of files and exact changes relative to the last upload you confirmed. |
 
-The export guide is available now. Importers and installation instructions are still pending. The planned skill will organize records and support review with a clinician. It will not diagnose conditions or prescribe treatment.
+See the [data model and supported layouts](references/method.md) and [compatibility matrix](VERIFICATION.md). Parser tests use generated records. Support for one layout does not imply support for all versions of an app or provider.
 
-## License
+## Privacy and limitations
 
-[MIT](LICENSE)
+Keep originals outside the checkout, client configuration and installation folders. Work in a private location. The helper does not encrypt the archive. Local commands work without a network connection. Your AI client may send prompts, command output and selected excerpts to its provider. You can run inventory locally and share only counts. Never submit personal files in examples, issue reports or pull requests.
+
+Export is optional. [Destination profiles](references/profiles.json) cover ChatGPT Projects starting at Go, Claude Projects, Perplexity Projects and custom limits. Review text, dates, comments and visible identifiers in PDF pages before sharing. Only you change cloud files. The skill does not provide backups, account login, diagnosis or treatment advice.
+
+## Development
+
+The [specification](SPEC.md) defines version 1.0. Run the synthetic suite and build a ZIP from the explicit distribution list with Python 3.11+.
+
+```sh
+python3 -I -m unittest discover -s tests -v
+python3 -I tests/large_export.py
+python3 -I install.py --archive health-data-skill.zip
+```
+
+See [verification notes](VERIFICATION.md) for the opt-in client checks and open acceptance items.
+
+[MIT license](LICENSE)

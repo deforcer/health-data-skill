@@ -63,7 +63,9 @@ def parser():
 
     def command(name, help):
         p = sub.add_parser(name, help=help, description=help)
-        if name != "doctor":
+        if name == "wizard":
+            p.add_argument("project", nargs="?", help="Project folder or omit for the start menu")
+        elif name != "doctor":
             p.add_argument("project", help="Private project folder")
         return p
 
@@ -85,6 +87,8 @@ def parser():
     p = command("wizard", "Start or resume a local terminal walkthrough")
     p.add_argument("input", nargs="?")
     p.add_argument("--language", choices=["ru", "en"])
+    p = command("demo", "Create a separate project with invented examples in an empty folder")
+    p.add_argument("--language", choices=["ru", "en"], default="en")
     for action in ("init", "configure"):
         p = command(
             action,
@@ -346,6 +350,11 @@ def main():
     csv.field_size_limit(64 * 1024**2)
     sys.stdout.reconfigure(encoding="utf-8")
     a = parser().parse_args()
+    if a.command == "demo":
+        from health_data.demo import create
+
+        print(encode(create(a.project, a.language)))
+        return
     if a.command == "wizard":
         from health_data.wizard import start
 

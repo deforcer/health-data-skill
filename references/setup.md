@@ -14,6 +14,12 @@ Start with a local copy of the skill. In the folder containing install.py, ask y
 
 Only install components you need. The examples below use English and Russian OCR. Substitute the languages of your sources. Use trusted executable locations on PATH. Restart the client after PATH changes. Never download dependencies into an archive of health records.
 
+## First local run
+
+Extract the whole ZIP. With Python ready, open start.command on macOS or start.cmd on Windows. On Linux use `sh start.command` from the extracted folder. Choose your language and press 1 to create an example in a new folder, or 2 to open a project. With a separate demo ZIP, extract it first and use option 2 to select the folder containing DEMO.md. Keep its subfolders together. The local wizard runs without a client or login.
+
+If a launcher is unavailable, run `python3 -I scripts/health.py wizard` in your checked environment. Follow your system's security prompts. The Mac launcher looks for a recent Homebrew Python before using PATH. The Windows launcher prefers the health-tools virtual environment below, then py -3, then python. To use conda, run `python -I scripts/health.py wizard` from its activated terminal.
+
 ## Local diagnostic
 
 Run `python3 -I scripts/health.py doctor --check --ocr eng+rus --timezone Europe/Paris` from the extracted skill. Windows users can substitute the command below. No project or personal documents are needed. The check creates a synthetic report and a disposable SQLite project, verifies PDF text and rendering with Poppler if present, and exercises Tesseract with the requested language packs. Without Poppler, the OCR probe only checks that the engine can process a blank test image.
@@ -72,7 +78,7 @@ python3 -I install.py claude --user
 
 For a single workspace, substitute `--workspace "path to an existing workspace"` for `--user`. Codex discovers .agents/skills/health-data-skill and Claude Code discovers .claude/skills/health-data-skill. Open a fresh session in that workspace. Try `$health-data-skill` in Codex or `/health-data-skill` in Claude Code. If a custom interpreter is needed, tell the client its path. To update a managed installation, rerun the installer from a fresh download with the same destination and `--upgrade`. Changed files block replacement. The installer never upgrades private projects.
 
-Run `doctor` from the installed folder with your OCR languages and time zone. Inspect the actions array, then test a synthetic report before sharing personal information. Machine-readable commands are in [commands.md](commands.md).
+Run `doctor --check` from the installed folder with your OCR languages and time zone. Inspect the actions array, then test a synthetic report before sharing personal information. Machine-readable commands are in [commands.md](commands.md).
 
 ## Upgrade an existing project
 

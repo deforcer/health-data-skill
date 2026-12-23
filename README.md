@@ -6,11 +6,15 @@ Health Data Skill помогает собрать анализы, выписки
 
 Скилл покажет спорные записи и состав пакета для ChatGPT, Claude, Perplexity или другого проекта. Исправления можно отменить. Вы проверяете файлы и загружаете их сами. В чате общайтесь на удобном языке. Для работы без модели есть [мастер первого запуска](references/commands.md#first-use) на русском и английском. [Установка и зависимости для Windows, macOS и Linux](references/setup.md) · [Что проверено](VERIFICATION.md).
 
+**Попробуйте без личных документов.** Нужен Python 3.11 или новее. Распакуйте ZIP и откройте `start.command` на Mac или `start.cmd` в Windows. В Linux запустите `sh start.command`. Выберите русский язык, затем пункт 1. В учебном архиве выберите пункт 2 и найдите «Бета». После установки в чате вызовите `$health-data-skill` в Codex или `/health-data-skill` в Claude Code и попросите «Создай демо в новой папке и покажи, как менялась Бета. Укажи даты и строки источников».
+
 ### English
 
 Health Data Skill helps you organize reports, clinical notes, sleep and activity data in a personal archive on your computer. Ask Codex or Claude Code how a measurement changed and open the page or row behind the result. Start with one document, without a wearable or cloud project subscription.
 
 The skill flags records for review and previews the package for ChatGPT, Claude, Perplexity or another project. You can undo corrections. You review and upload the files yourself. Chat in your preferred language or use the [first-run wizard](references/commands.md#first-use) in Russian or English without a model. [Setup and dependencies for Windows, macOS and Linux](references/setup.md) · [What has been verified](VERIFICATION.md).
+
+**Try it without personal documents.** You need Python 3.11 or later. Extract the ZIP and open `start.command` on macOS or `start.cmd` on Windows. On Linux run `sh start.command`. Choose English, then option 1. In the demo, choose 2 and search for “Бета”. After installation, invoke `$health-data-skill` in Codex or `/health-data-skill` in Claude Code and ask “Create a demo in a new folder. Show how Бета changed, including dates and source rows.”
 
 ## Start with one report
 
@@ -25,11 +29,11 @@ The skill flags records for review and previews the package for ChatGPT, Claude,
 
 Try asking “I have a lab report. Show me what will stay on disk and how to count the files before you read any results.”
 
-For a local walkthrough, run `python3 -I scripts/health.py wizard "PROJECT" "INPUT" --language en` from the extracted folder with your actual paths. Use `--language ru` for Russian. The wizard previews file counts, asks before copying, and lets you find, check and correct a record. Open the same project later to resume.
+Choose option 2 at startup to reopen an extracted demo or create a separate private project. The wizard previews file counts, asks before copying, and lets you find, check and correct a record. For a direct start, run `python3 -I scripts/health.py wizard "PROJECT" "INPUT" --language en` with your actual paths. Use `--language ru` for Russian. The [practice walkthrough](references/commands.md#practice-without-personal-files) needs no add-ons unless you try the extra PDF.
 
-**Upgrading from RC1** requires a one-time ownership check with `refresh` before reading or packaging older records. Recheck old releases separately. See [setup](references/setup.md#upgrade-an-existing-project).
+**Upgrading an existing archive** preserves corrections. Check `status "PROJECT" --brief`. Older projects can need `refresh` for ownership checks or improved date and table extraction. Review old releases separately. See [setup](references/setup.md#upgrade-an-existing-project).
 
-The [command guide](references/commands.md) also works directly in a terminal. The local helpers use Python and SQLite. Poppler handles PDFs. Tesseract and language packs handle scans and photos. Named time zones need IANA data, provided by the system or the tzdata package. Check your environment with `python3 -I scripts/health.py doctor --ocr eng --timezone Europe/Paris`.
+The [command guide](references/commands.md) also works directly in a terminal. The local helpers use Python and SQLite. Poppler handles PDFs. Tesseract and language packs handle scans and photos. Named time zones need IANA data, provided by the system or the tzdata package. Check your environment with `python3 -I scripts/health.py doctor --check --ocr eng --timezone Europe/Paris`.
 
 ## Explore and update
 
@@ -60,8 +64,9 @@ The [specification](SPEC.md) defines version 1.0. Run the synthetic suite and bu
 python3 -I -B tests/check_local.py
 python3 -I -B tests/check_local.py --full --large --timezone America/New_York
 python3 -I install.py --archive health-data-skill.zip
+python3 -I -B tests/package_demo.py health-data-demo.zip --language en
 ```
 
-See [verification notes](VERIFICATION.md) for the opt-in client checks and open acceptance items.
+Verification runs locally without GitHub Actions. The separate demo packager always creates new examples in a temporary directory. It accepts no source archive. See [verification notes](VERIFICATION.md) for the opt-in client checks and open acceptance items.
 
 [MIT license](LICENSE)

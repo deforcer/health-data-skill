@@ -4,14 +4,29 @@ Run from the skill folder or use the absolute path to scripts/health.py with [th
 
 ## First use
 
-For a local terminal walkthrough without a model, run one of these commands. Leave out INPUT to start at the menu. On Windows, substitute the Python interpreter from [Windows setup](setup.md#windows-10-or-11).
+For a local walkthrough without a model, open start.command on macOS or start.cmd on Windows. On Linux run `sh start.command`. Choose the interface language, then choose 1 to create a demo or 2 to open an archive or start a personal one. Use the same option 2 to reopen a demo. If launchers are unavailable, run the wizard without arguments. To go straight to an archive, provide PROJECT and optionally INPUT. On Windows, substitute the Python interpreter from [Windows setup](setup.md#windows-10-or-11).
 
 ```sh
+python3 -I scripts/health.py wizard
 python3 -I scripts/health.py wizard "PROJECT" "INPUT" --language ru
 python3 -I scripts/health.py wizard "PROJECT" "INPUT" --language en
 ```
 
 The wizard explains local storage, asks before creating a project and shows file counts before copying. Press Enter at the import question for inventory only. Use the menu to search, review an excerpt, edit a field or undo an edit. Entering a project again preserves its settings. The terminal covers the first report and common edits. Ask the client for advanced comparisons, custom mappings or packages. The client can translate technical messages and run the commands below in response to ordinary language.
+
+### Practice without personal files
+
+Only with approval, choose a new empty folder outside the skill. The demo command creates and imports invented examples using the normal importer. Use `--language ru` for Russian instructions. After the first run, start at status. Only use suggested sample questions for a project with `demo` set to true.
+
+```sh
+python3 -I scripts/health.py demo "DEMO" --language en
+python3 -I scripts/health.py status "DEMO" --brief
+python3 -I scripts/health.py timeline "DEMO" "Бета"
+python3 -I scripts/health.py evidence "DEMO" RECORD
+python3 -I scripts/health.py queue "DEMO"
+```
+
+Try finding both collection dates and the original rows. Ask about the ambiguous Delta date or the gap in step data. DEMO.md includes a reversible edit. The demo accepts only the provided filenames and contents in incoming. The optional report in incoming/next needs Poppler. Keep private files and personal notes out of the demo, including correction reasons.
 
 ### Client workflow
 

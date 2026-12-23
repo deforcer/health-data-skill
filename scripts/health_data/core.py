@@ -144,7 +144,7 @@ def log(db, action, detail):
     )
 
 
-def connect(folder, init=None):
+def connect(folder, init=None, *, demo=False):
     raw = Path(folder).expanduser().absolute()
     safe(raw, True)
     root = raw.resolve()
@@ -161,6 +161,12 @@ def connect(folder, init=None):
     for suffix in ("-wal", "-shm", "-journal"):
         local(root, DB + suffix)
     fresh = not path.exists()
+    if demo:
+        require(fresh, "Choose a new, empty folder for the demo")
+        require(
+            not any((p / DB).is_file() for p in root.parents),
+            "Keep the demo outside other projects",
+        )
     if fresh:
         require(init is not None, "No health project here. Use init with an empty private folder.")
         prefs = validate(init)
@@ -179,6 +185,8 @@ def connect(folder, init=None):
         db.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
         db.execute("INSERT INTO settings VALUES (1,?)", (encode(prefs),))
         log(db, "init", VERSION)
+        if demo:
+            log(db, "demo", VERSION)
         db.commit()
     require(
         db.execute("PRAGMA application_id").fetchone()[0] == 1212437297
@@ -192,7 +200,8 @@ def resume(root, db):
     overview = status(db)
     write(
         local(root, "RESUME.md"),
-        "# Private health project\n\nLast operation "
+        ("# Synthetic demo only\n\n" if overview["demo"] else "# Private health project\n\n")
+        + "Last operation "
         + overview["last"]
         + "\n\nReview pending items with the skill before exporting. Settings, evidence, corrections and history are in "
         + DB
@@ -220,9 +229,14 @@ def require_screened(db):
     )
 
 
+def is_demo(db):
+    return db.execute("SELECT 1 FROM history WHERE operation='demo' LIMIT 1").fetchone() is not None
+
+
 def status(db):
     return dict(
         version=VERSION,
+        demo=is_demo(db),
         needs_refresh=legacy_count(db),
         needs_reindex=sum(
             1

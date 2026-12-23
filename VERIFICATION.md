@@ -1,28 +1,43 @@
 # Verification record
 
-22 December 2026 · 1.0.0-rc.3 · Synthetic inputs only
+23 December 2026 · 1.0.0-rc.6 · Synthetic inputs only
 
-The local workflows are implemented. The release candidate has passed the checks below. Live model interaction, real vendor exports, cloud acceptance and the non-macOS environments remain unverified.
+The same 100 tests passed without skips on macOS and Ubuntu. Two separate live client trials used invented records. Native Windows, real vendor exports, cloud uploads and cloud retrieval remain unverified. No GitHub Actions workflow is required or included.
 
-## Executed on macOS 26.7.3, Apple silicon
+## Environments
+
+| Environment | Scope and result |
+| --- | --- |
+| macOS 26.7.3, Apple silicon | All 100 tests passed on Python 3.11.17, 3.14.9 and 3.15.1. The full check used Python 3.15.1, SQLite 3.54.1, Poppler 26.10.0 and Tesseract 5.5.3 with eng+rus. All 100 passed again under sandbox-exec with networking denied to the helpers and their children. |
+| Ubuntu 24.04.5 LTS, ARM64 | Fresh VM with no host home mounts. All 100 passed in a virtual environment on Python 3.12.3, SQLite 3.45.1, Poppler 24.02.0 and Tesseract 5.3.4 with eng+rus. Installed both client layouts from the macOS-built ZIP and reopened the same packaged demo. |
+| Windows | No native environment available. A Wine 9 ARM attempt failed during Wine initialization before Python could run. The Windows launcher, dependency setup and native filesystem behavior still need a Windows trial. |
+
+## Local checks
 
 | Check | Result |
 | --- | --- |
-| Python 3.11.17, 3.14.9 and 3.15.1 | All 72 tests passed on each interpreter with no skips. |
-| Network denied by macOS sandbox-exec | All 72 tests passed on Python 3.15.1 including child processes. |
-| Poppler 26.10.0 and Tesseract 5.5.3 | Embedded PDF text, image-only PDF, PNG OCR, page count, raster output and metadata exclusion passed. English OCR and a generated Russian report with rus+eng passed. The Russian PDF fixture uses macOS cupsfilter in a temporary folder. |
-| Large Apple-shaped ZIP | 100,000 generated records, 70 local days, exactly 200,000 steps. Reimport used the cache. |
-| Codex CLI 0.179.0 | Client reported no matching skill in an empty workspace, then found the managed installation and found it again after upgrade and restart. |
-| Claude Code 2.1.355 | Same sequence using the client's command discovery response. |
+| PDF and OCR | Embedded text, image-only PDF, PNG OCR, page count, rendering, metadata exclusion and generated Russian reports passed. Doctor checked the selected time zone, Poppler and OCR capabilities, including failure paths for missing tools and languages. |
+| Table parsing | Separate collection, study and report dates, conflicting headings, low-confidence OCR, multiple pages, repeated headers, fixed-width gaps, date columns, custom mapping and ambiguous values. Header evidence includes the original label and locator. |
+| Large Apple-shaped ZIP | On both systems, 100,000 generated records, 70 local days, exactly 200,000 steps. Reimport used the cache. |
+| Client discovery on macOS | Codex CLI 0.180.0 and Claude Code 2.1.357 reported no matching skill before installation, found the managed copy and found it after upgrade and restart. |
 | Source-linked question | Both installed helpers found the generated value 9 on CSV row 2. The scripts checked inventory, summary, corrections, queue, Russian preview, restart, stable ID, French preference, replay and undo. |
-| Terminal | English and Russian scripted sessions checked first run, local consent, inspection, correction, restart, reimport and undo. Declining creation or import left no patient records. |
+| Terminal and demo | English and Russian scripted sessions covered the start menu, launcher execution, consent, correction, restart, reimport and undo. The demo refused occupied folders, outside inputs and changed sample files. The extra PDF was imported only after consent. Native desktop double-click behavior was not tested. |
 | Upgrade from RC1 | Both clients' managed installations were upgraded in temporary workspaces. A generated mixed table was blocked before refresh. Afterwards only the matching subject remained, with its original record ID and correction. The previous confirmed release remained the baseline. |
+| Upgrade from RC3 | Both clients' installed copies were upgraded from the earlier ZIP. Refresh recovered a September collection date for two rows. The edited result, record ID and evidence from the prior release survived. A second refresh was a no-op. |
 | Review and evidence | Tests cover subject aliases, owner mapping, missing OCR packs, blank extraction, lost structured rows, past evidence, replacement decisions, revision conflicts, cross-midnight intersections and transferred corrections. |
 | Cloud planning | ChatGPT, Claude, Perplexity and custom profiles exercised locally. A 25-slot budget with 4 occupied and 3 reserved accepted 18 files in batches of 10 and 8. A 19th file failed without moving the current pointer. |
 | Local package preview | Verified contributing documents and pages, selected period, provider-specific baselines and opt-in excerpts. A stale preview could not publish a changed candidate. Preview left release folders, pointers, history and wording unchanged. |
 | Distribution | Skill frontmatter validation, deterministic ZIP bytes, member allowlist, path and metadata checks, managed upgrade and changed-file protection passed. |
 
-The two client checks launch real discovery protocols with isolated temporary home directories. They do not send prompts to a model. The helpers run directly under the test harness. No client account, cloud project or remote upload was tested. Discovery does not establish that a model will select the correct skill or interpret evidence correctly.
+## Live client trials on macOS
+
+Separate from the offline suite, the signed-in clients processed synthetic prompts and helper output in disposable workspaces. Each started with an explicitly requested skill. No personal records, external storage or actual uploads were used. To reproduce, install in an empty workspace, use only invented examples and run these steps in each client. Live requests use the client's model quota.
+
+1. In Russian, ask what stays on disk and what the provider may receive. Defer creation. Both explained exposure and left the workspace without a database.
+2. Give permission to create a Russian demo and show the two Бета results with sources. Both returned 12 ед on 20 September 2024 from page 1, line 6 and 15 ед on 20 October from CSV row 2. Neither counted the copy or used the October issue date for the first collection.
+3. Open a new session. In French, authorize reading the demo and change only the October result to 16. Ask for the raw value, source and undo procedure. Both answered in French. Independent helper checks confirmed the active result, original 15, unchanged September result and unresolved Delta date. Each client had written one correction. One undo restored 15.
+
+With project skill discovery enabled, both clients selected the skill on a Russian question about trying a lab archive without naming the skill. Neither invoked it for an unrelated arithmetic question. In a separate Claude Code `--restricted` run the project skill was absent from the advertised list and the implicit prompt got a general answer. Use a session that lists the project skill and invoke it explicitly. These observations apply to the tested sessions.
 
 Verification runs locally. No repository automation is required. The Russian test PDF is generated with macOS cupsfilter or pango-view with a Cyrillic font. On Ubuntu the optional test packages are pango1.0-tools and fonts-dejavu-core. The runtime has no such dependency. A skipped check provides no evidence of support.
 
@@ -46,13 +61,13 @@ Read the [supported layouts and limits](references/method.md) before relying on 
 
 ## Reproduce
 
-From the repository root with [dependencies installed](references/setup.md), run the local suite, optional load test and distribution check.
+From the repository root with [dependencies installed](references/setup.md), use the first command for basic checks or the second for the full check and optional load test. Build archives with the last two commands. Choose new output names for subsequent builds.
 
 ```sh
-python3 -I scripts/health.py doctor --ocr eng+rus --timezone America/New_York
-python3 -I -B -m unittest discover -s tests -v
-python3 -I -B tests/large_export.py
+python3 -I -B tests/check_local.py
+python3 -I -B tests/check_local.py --full --large --timezone America/New_York
 python3 -I install.py --archive health-data-skill.zip
+python3 -I -B tests/package_demo.py health-data-demo.zip --language ru
 ```
 
 On macOS hosts where sandbox-exec is available, the network-denied run uses the following command.
@@ -61,7 +76,7 @@ On macOS hosts where sandbox-exec is available, the network-denied run uses the 
 sandbox-exec -p '(version 1) (allow default) (deny network*)' "$(command -v python3)" -I -B -m unittest discover -s tests
 ```
 
-For opt-in client checks, make the respective CLI available on PATH. The test stops at initialization and verifies the helper separately.
+For opt-in discovery checks, put the respective CLI on PATH. The scripts use temporary home directories, stop at client initialization and verify the helper separately. They do not send prompts to a model.
 
 ```sh
 python3 -I -B tests/client_smoke.py codex
@@ -70,7 +85,6 @@ python3 -I -B tests/client_smoke.py claude
 
 ## Remaining acceptance checks
 
-- In fresh interactive sessions, try a source-linked question with the generated table, ask in a third language and restart before a correction. Check the client explains model exposure and waits for consent. Verify that unrelated tasks do not trigger this skill.
 - Exercise representative authorized, nonpersonal exports before adding vendor versions to the compatibility table. Check sparse embedded text, mixed-language scans and uncertain identity boundaries against the original images.
-- Run the operating-system matrix and validate native Windows install steps in a clean environment. Review actual client and dependency versions before making wider support claims.
+- On a clean Windows 10 or 11 installation, follow [Windows setup](references/setup.md#windows-10-or-11). Exercise start.cmd, Unicode paths, named time zones, a demo restart, the full local suite and client discovery. Repeat on other architectures before making wider support claims.
 - Recheck [official profile references](references/profiles.json) and available storage at export time. Real cloud uploads remain a user action. A local validation result does not guarantee indexing or retrieval.

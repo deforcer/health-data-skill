@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from . import documents, intake, records, review
+from . import demo, documents, intake, records, review
 from .core import (
     DB,
     ROOT,
@@ -21,7 +21,7 @@ from .core import (
 
 MESSAGES = json.loads((ROOT / "references" / "terminal.json").read_text(encoding="utf-8"))
 FIELDS = {
-    "clinical": ["test", "result", "unit", "sample", "report", "date"],
+    "clinical": ["test", "result", "unit", "sample", "report", "date", "study", "sample_time"],
     "event": ["event", "visit", "date", "scope"],
     "text": ["text", "translation"],
     "device": ["value", "unit", "start", "end"],
@@ -33,6 +33,9 @@ class Terminal:
         self.lang = "ru" if language.lower().startswith("ru") else "en"
 
     def label(self, key, *args):
+        for prefix in ("conflicting header dates for ", "uncertain OCR date for "):
+            if key.startswith(prefix):
+                return MESSAGES[prefix.strip()][self.lang].format(self.label(key[len(prefix) :]))
         if key not in MESSAGES:
             return review.snippet(key)
         return MESSAGES[key][self.lang].format(*args)
@@ -191,6 +194,11 @@ class Terminal:
         for key in FIELDS[ref["kind"]]:
             if ref["data"].get(key):
                 print(self.label(key), review.snippet(ref["data"][key]))
+        for entries in ref["data"].get("date_sources", {}).values():
+            for entry in entries:
+                self.say(
+                    "heading", *(review.snippet(entry[k]) for k in ("label", "value", "locator"))
+                )
         if item.get("state") == "version":
             self.say("advanced", item["document"])
             return
@@ -240,12 +248,15 @@ class Terminal:
                 resume(root, db)
         require_screened(db)
         self.say("local", sum(status(db)["records"].values()))
+        practice = overview["demo"]
+        if practice:
+            self.say("practice")
         if path:
             self.add(root, db, path)
         while True:
-            choice = self.ask("menu")
+            choice = self.ask("demo_menu" if practice else "menu")
             if choice == "1":
-                self.add(root, db, None)
+                self.add(root, db, root / "incoming" / "next" / "report.pdf" if practice else None)
             elif choice in ("2", "3"):
                 self.inspect(root, db, choice == "3")
             else:
@@ -253,8 +264,33 @@ class Terminal:
 
 
 def start(folder, path, language):
-    existing = (Path(folder).expanduser() / DB).is_file()
+    if not folder and not language:
+        answer = input("1 Русский    2 English    Enter / ↵ Exit > ").strip()
+        if answer not in ("1", "2"):
+            return
+        language = "ru" if answer == "1" else "en"
     terminal = Terminal(language or locale.getlocale()[0] or "en")
+    if not folder:
+        choice = terminal.choose(["try_demo", "open", "help"])
+        if choice == "help":
+            terminal.say("guide")
+            terminal.ask("return")
+            return
+        if not choice:
+            return
+        if choice == "try_demo":
+            folder = terminal.ask("demo_folder", default=str(Path.home() / "Health Demo"))
+            destination = Path(folder).expanduser()
+            if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+                terminal.say("occupied")
+                terminal.ask("return")
+                return
+            demo.create(folder, terminal.lang)
+        else:
+            folder = terminal.ask("folder")
+            if not folder:
+                return
+    existing = (Path(folder).expanduser() / DB).is_file()
     init = None
     if not existing:
         terminal.say("privacy")

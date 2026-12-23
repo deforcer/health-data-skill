@@ -6,6 +6,7 @@ import json
 import zipfile
 from collections import Counter
 from datetime import date
+from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from . import clinical, devices, documents
@@ -13,6 +14,7 @@ from .core import (
     digest,
     encode,
     inputs,
+    is_demo,
     log,
     original,
     parser_version,
@@ -44,11 +46,34 @@ def detect(path):
     return TYPES.get(path.suffix.lower(), "unknown")
 
 
+def candidates(root, db, selected):
+    allowed = None
+    if is_demo(db):
+        from .samples import demo_files
+
+        folder = root / "incoming"
+        message = (
+            "Use only the supplied synthetic files in the demo. Create a separate private project."
+        )
+        require(
+            all(Path(p).expanduser().resolve().is_relative_to(folder) for p in selected), message
+        )
+        allowed = {
+            folder / name: hashlib.sha256(data).hexdigest() for name, data in demo_files().items()
+        }
+    for path, relative in inputs(root, selected):
+        if allowed is not None:
+            require(path in allowed, message)
+        doc = digest(path)
+        if allowed is not None:
+            require(allowed[path] == doc, message)
+        yield path, relative, doc
+
+
 def inventory(root, db, selected, names=False):
     found = set()
     counts = Counter()
-    for path, relative in inputs(root, selected):
-        doc = digest(path)
+    for path, relative, doc in candidates(root, db, selected):
         exact = (
             doc in found
             or db.execute("SELECT 1 FROM documents WHERE id=?", (doc,)).fetchone() is not None
@@ -360,8 +385,7 @@ def decide_version(db, doc, action, previous=None):
 def ingest(root, db, selected, source, batch, received, series="", mapping=None, ocr_pages=None):
     require(bool(source.strip()) and bool(batch.strip()), "Supply a source and batch ID")
     require(date.fromisoformat(received).isoformat() == received, "Use YYYY-MM-DD for intake")
-    for path, relative in inputs(root, selected):
-        doc = digest(path)
+    for path, relative, doc in candidates(root, db, selected):
         result = {"document": doc, "path": relative}
         with db:
             if not db.in_transaction:

@@ -17,6 +17,8 @@ FILES = (
     "SKILL.md",
     "install.py",
     "requirements.txt",
+    "start.command",
+    "start.cmd",
     "references/setup.md",
     "references/get-your-data.md",
     "references/commands.md",
@@ -34,6 +36,7 @@ FILES = (
     "scripts/health_data/documents.py",
     "scripts/health_data/diagnostics.py",
     "scripts/health_data/samples.py",
+    "scripts/health_data/demo.py",
     "scripts/health_data/devices.py",
     "scripts/health_data/intake.py",
     "scripts/health_data/records.py",
@@ -64,7 +67,10 @@ def payload():
         path = checked(BASE / name)
         if not path.resolve().is_relative_to(BASE):
             raise ValueError("Package path escapes the skill")
-        result[name] = path.read_bytes()
+        data = path.read_bytes()
+        if name == "start.cmd":
+            data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        result[name] = data
     return result
 
 
@@ -74,7 +80,7 @@ def pack(file):
         for name, data in sorted(content.items()):
             info = zipfile.ZipInfo(NAME + "/" + name, (2026, 1, 1, 0, 0, 0))
             info.create_system = 3
-            info.external_attr = 0o100644 << 16
+            info.external_attr = (0o100755 if name == "start.command" else 0o100644) << 16
             z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(file) as z:
         if z.testzip() or len(z.namelist()) != len(FILES):
@@ -116,6 +122,8 @@ def install(workspace, client, upgrade):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+            if name == "start.command" and sys.platform != "win32":
+                path.chmod(0o755)
         (stage / RECEIPT).write_text(json.dumps(hashes(content), sort_keys=True), encoding="utf-8")
         if dest.exists():
             dest.rename(backup)

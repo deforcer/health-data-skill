@@ -5,6 +5,32 @@ TABLE = "Test;Result;Unit\nExample Alpha;12;u\nExample Beta;<0.5;u\n"
 REPORT = "SYNTHETIC EXAMPLE\n" + HEADING + "\nReported: 2024-10-01\n" + TABLE
 
 
+def demo_files():
+    """The demo accepts only these names and bytes, including the optional PDF."""
+    lab = (
+        "УЧЕБНЫЙ ПРИМЕР\nДата забора: 20.09.2024\nДата выдачи: 2024-10-01\n"
+        "Показатель;Результат;Ед. изм.\nАльфа;<0,5;ед\nБета;12;ед\n"
+    )
+    followup = "Test,Result,Unit,Collected\nБета,15,ед,2024-10-20\nDelta,negative,,03/04/2024\n"
+    activity = (
+        "<HealthData><Me/>"
+        + "".join(
+            '<Record type="HKQuantityTypeIdentifierStepCount" sourceName="Synthetic" '
+            f'unit="count" value="{value}" startDate="2024-10-{day} 08:00:00 +0000" '
+            f'endDate="2024-10-{day} 09:00:00 +0000"/>'
+            for day, value in ((18, 1800), (20, 2000))
+        )
+        + "</HealthData>"
+    )
+    return {
+        "lab-september.txt": lab.encode(),
+        "lab-copy.txt": lab.encode(),
+        "lab-october.csv": followup.encode(),
+        "activity.xml": activity.encode(),
+        "next/report.pdf": example_pdf(),
+    }
+
+
 def example_pdf():
     """A small, text-only report using a PDF base font. No native generator required."""
     instructions = (

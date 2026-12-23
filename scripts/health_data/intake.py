@@ -10,12 +10,12 @@ from xml.parsers.expat import ExpatError
 
 from . import clinical, devices, documents
 from .core import (
-    METHOD,
     digest,
     encode,
     inputs,
     log,
     original,
+    parser_version,
     preserve,
     require,
     settings,
@@ -120,14 +120,23 @@ class Context:
         self.content.update(encode([rid, method, raw, body, flags]).encode())
         self.db.execute(
             "INSERT INTO records VALUES (?,?,?,?,?,?,?,?)",
-            (rid, self.doc, loc, method + "@" + METHOD, raw, kind, body, flags),
+            (
+                rid,
+                self.doc,
+                loc,
+                method + "@" + parser_version(self.adapter),
+                raw,
+                kind,
+                body,
+                flags,
+            ),
         )
         self.counts[kind] += 1
         self.warnings.update(issues)
 
     def report(self):
         return dict(
-            parser=METHOD,
+            parser=parser_version(self.adapter),
             records=dict(self.counts),
             skipped=dict(self.skips),
             warnings=dict(self.warnings),
@@ -167,7 +176,7 @@ def cache_key(adapter, options, prefs):
         relevant.add("ocr")
     if adapter in ("zip", "fitbit"):
         relevant.add("fitbit_zone")
-    return uid(METHOD, adapter, options, {k: prefs[k] for k in relevant})
+    return uid(parser_version(adapter), adapter, options, {k: prefs[k] for k in relevant})
 
 
 def compare(db, doc, series):
@@ -287,7 +296,9 @@ def process(ctx, path, series, old_state=None):
         reason = str(exc)[:200] if type(exc) in (ValueError, OwnershipError) else type(exc).__name__
         state = "review"
         issue = "identity needs review" if isinstance(exc, OwnershipError) else "unreadable file"
-        report = dict(parser=METHOD, error=reason, records={}, skipped={issue: 1})
+        report = dict(
+            parser=parser_version(ctx.adapter), error=reason, records={}, skipped={issue: 1}
+        )
     db.execute("RELEASE parse")
     key = cache_key(ctx.adapter, ctx.options, ctx.prefs)
     db.execute(

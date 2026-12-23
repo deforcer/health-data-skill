@@ -1,4 +1,5 @@
 {
+  "reindex": {"en":"A newer parser can recover dates in report headings. You can refresh now or keep the existing data.","ru":"Новая версия распознаёт даты в шапках отчётов. Можно обновить записи сейчас или оставить прежние данные."},
   "privacy": {"en":"This unencrypted local folder stores originals, extracted data and history. Only selected inputs are read. If you share terminal output with an AI client, its provider may receive it.","ru":"В локальной папке без шифрования хранятся оригиналы, извлечённые данные и история. Скилл читает только выбранные файлы. Если передать вывод терминала ИИ-клиенту, его может получить провайдер."},
   "create": {"en":"Create a private project? Type yes to continue.","ru":"Создать личный архив? Введите «да», чтобы продолжить."},
   "defaults": {"en":"Reports use the interface language. OCR uses {}. Summaries use UTC. Ambiguous dates and decimals stay unresolved. Repeated results stay separate and flagged.","ru":"Язык отчётов совпадает с языком интерфейса. Распознавание по умолчанию — {}. Часовой пояс — UTC. Неоднозначные даты и числа останутся на проверку. Возможные повторы будут отмечены отдельно."},

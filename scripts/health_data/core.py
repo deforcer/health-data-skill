@@ -27,6 +27,11 @@ DEFAULT = dict(
     fitbit_zone="",
 )
 METHOD = "1.0.0-rc.2"
+REPORT_PARSER = "1.0.0-rc.4"
+
+
+def parser_version(adapter):
+    return METHOD if adapter in ("apple", "zip", "fitbit") else REPORT_PARSER
 
 
 def require(condition, message):
@@ -219,6 +224,13 @@ def status(db):
     return dict(
         version=VERSION,
         needs_refresh=legacy_count(db),
+        needs_reindex=sum(
+            1
+            for adapter, version in db.execute(
+                "SELECT adapter,json_extract(coverage,'$.parser') FROM documents"
+            )
+            if version and version != parser_version(adapter)
+        ),
         settings=settings(db),
         states=dict(db.execute("SELECT state,count(*) FROM documents GROUP BY state")),
         records=dict(

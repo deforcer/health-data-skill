@@ -183,6 +183,8 @@ def items(db, doc, snippets, root):
                 "SELECT substr(raw,1,241) FROM records WHERE id=?", (entry["id"],)
             ).fetchone()[0]
             item["fragment"] = snippet(raw)
+            if entry["data"].get("date_sources"):
+                item["date_sources"] = entry["data"]["date_sources"]
         yield item
     if not doc and db.execute("SELECT 1 FROM records WHERE kind='device' LIMIT 1").fetchone():
         for result in summary.aggregate(db):

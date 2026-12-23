@@ -75,7 +75,12 @@ def pdf(*texts):
         objs.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 240] /Resources << /Font << /F 3 0 R >> >> /Contents {n + 1} 0 R >>".encode()
         )
-        stream = f"BT /F 30 Tf 50 130 Td ({text}) Tj ET".encode()
+        escaped = [
+            line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            for line in text.split("\n")
+        ]
+        body = ") Tj 0 -35 Td (".join(escaped)
+        stream = f"BT /F 30 Tf 50 130 Td ({body}) Tj ET".encode()
         objs.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
     objs[1] = f"<< /Type /Pages /Count {len(kids)} /Kids [{' '.join(kids)}] >>".encode()
     objs.append(b"<< /Author (UNRELATED-METADATA) >>")

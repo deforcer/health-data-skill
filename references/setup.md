@@ -70,6 +70,8 @@ Run `doctor` from the installed folder with your OCR languages and time zone. In
 
 ## Upgrade an existing project
 
+For RC2 and RC3 projects, run `status "PROJECT" --brief` after upgrading. The needs_reindex count identifies older report extractions. Use `refresh "PROJECT"` to pick up table heading dates and new layouts. Inspect the review queue before rebuilding local packages. The refresh retains existing corrections and blocks replacement if a corrected source fragment would change.
+
 Use the managed installer with `--upgrade` for each client and restart it. Keep the private project in its original location. Run `status "PROJECT" --brief`. A positive needs_refresh means the project contains records indexed before the current ownership checks. Run `refresh "PROJECT"` with the new helper. The wizard also offers this step. If a dependency is missing, restore the required tools or language packs and retry.
 
 Review skipped rows and unresolved ownership with `queue`. Earlier releases stay on disk and can include data outside the current selection. Review old upload folders and rebuild before sharing. The helper leaves the last user-confirmed upload unchanged. Use this version for subsequent writes to the project. Older helpers cannot interpret the new history entries.

@@ -46,6 +46,11 @@ def effective(db, row, prefs, edited=True, edit_limit=None):
             changes = json.loads(edit["changes"])
             if "_review" in changes:
                 continue
+            for key in changes:
+                data.get("date_sources", {}).pop(key, None)
+            if "sample" in changes and "sample_time" in data.get("date_sources", {}):
+                data["date_sources"].pop("sample_time")
+                data.pop("sample_time", None)
             data.update(changes)
             state = "visually_verified" if edit["verified"] else "corrected"
         if row["kind"] in ("clinical", "event"):

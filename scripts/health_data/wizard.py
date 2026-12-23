@@ -226,14 +226,18 @@ class Terminal:
         self.say("saved", rid)
 
     def run(self, root, db, path):
-        if status(db)["needs_refresh"]:
-            self.say("upgrade")
+        overview = status(db)
+        if overview["needs_refresh"] or overview["needs_reindex"]:
+            self.say("upgrade" if overview["needs_refresh"] else "reindex")
             if not self.yes("retry"):
-                return
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                list(intake.refresh(root, db))
-            resume(root, db)
+                if overview["needs_refresh"]:
+                    return
+            else:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for _ in intake.refresh(root, db):
+                        pass
+                resume(root, db)
         require_screened(db)
         self.say("local", sum(status(db)["records"].values()))
         if path:

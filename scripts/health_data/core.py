@@ -27,11 +27,14 @@ DEFAULT = dict(
     fitbit_zone="",
 )
 METHOD = "1.0.0-rc.2"
-REPORT_PARSER = "1.0.0-rc.4"
+REPORT_PARSER = "1.0.0-rc.6.1"
+ZIP_PARSER = "1.0.0-rc.6.1"
 
 
 def parser_version(adapter):
-    return METHOD if adapter in ("apple", "zip", "fitbit") else REPORT_PARSER
+    if adapter == "zip":
+        return ZIP_PARSER
+    return METHOD if adapter in ("apple", "fitbit") else REPORT_PARSER
 
 
 def require(condition, message):

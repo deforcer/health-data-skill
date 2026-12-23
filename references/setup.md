@@ -80,9 +80,22 @@ For a single workspace, substitute `--workspace "path to an existing workspace"`
 
 Run `doctor --check` from the installed folder with your OCR languages and time zone. Inspect the actions array, then test a synthetic report before sharing personal information. Machine-readable commands are in [commands.md](commands.md).
 
+## Optional updates
+
+Use Git and Python 3.11+ from a trusted, separate local clone of [the skill repository](https://github.com/deforcer/health-data-skill). The source must be on a clean main branch with the same commit as the published main. The updater contacts that Git remote only when explicitly run. It never fetches a newer source into the development folder. A ZIP extraction alone can still use the manual `install.py --upgrade` workflow.
+
+```sh
+python3 -I update.py codex --user
+python3 -I update.py codex --user --apply
+```
+
+Replace `codex` with `claude` or `--user` with `--workspace "path to the workspace"` as needed. The first command checks only. The second applies a verified change. Both report the commit. A network failure, an unpublished local commit or conflicting edits stop the update. A Git installation must be a second clean main checkout of the same repository and can only move forward. An installer-managed copy must match every file in its installation receipt. Use a fresh session to load the updated instructions.
+
+No schedule is created. For optional automation, run the second command with `--quiet` from a scheduler of your choice, using absolute paths to Python and the source checkout's update.py. An unchanged installation exits silently. Each run still requires a matching local source commit. No personal project path, medical file, model session or GitHub Actions workflow is needed. The updater does not open a health archive or run a refresh.
+
 ## Upgrade an existing project
 
-For RC2 and RC3 projects, run `status "PROJECT" --brief` after upgrading. The needs_reindex count identifies older report extractions. Use `refresh "PROJECT"` to pick up table heading dates and new layouts. Inspect the review queue before rebuilding local packages. The refresh retains existing corrections and blocks replacement if a corrected source fragment would change.
+After upgrading, use `status "PROJECT" --brief` to check needs_reindex for older report and ZIP extractions. With approval, use `refresh "PROJECT"` to pick up table heading dates, updated layouts and localized Apple filenames. A large ZIP can take time and substantial disk space. Inspect the review queue before rebuilding local packages. The refresh retains existing corrections and blocks replacement if a corrected source fragment would change.
 
 Use the managed installer with `--upgrade` for each client and restart it. Keep the private project in its original location. Run `status "PROJECT" --brief`. A positive needs_refresh means the project contains records indexed before the current ownership checks. Run `refresh "PROJECT"` with the new helper. The wizard also offers this step. If a dependency is missing, restore the required tools or language packs and retry.
 

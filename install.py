@@ -92,7 +92,7 @@ def hashes(content):
     return {name: hashlib.sha256(data).hexdigest() for name, data in content.items()}
 
 
-def install(workspace, client, upgrade):
+def destination(workspace, client):
     workspace = checked(workspace.expanduser().absolute()).resolve()
     if (
         not workspace.is_dir()
@@ -101,19 +101,31 @@ def install(workspace, client, upgrade):
     ):
         raise ValueError("Choose an existing workspace outside both the source and private archive")
     parent = checked(checked(workspace / CLIENTS[client]) / "skills")
-    dest = checked(parent / NAME)
+    return checked(parent / NAME)
+
+
+def managed_files(dest):
+    receipt = checked(dest / RECEIPT)
+    if not receipt.is_file():
+        raise ValueError("This copy has no installer receipt.")
+    actual = {
+        p.relative_to(dest).as_posix(): p.read_bytes()
+        for p in dest.rglob("*")
+        if checked(p).is_file() and p != receipt
+    }
+    if hashes(actual) != json.loads(receipt.read_text(encoding="utf-8")):
+        raise ValueError("Local files have changed. Preserve them and use a clean workspace.")
+    return actual
+
+
+def install(workspace, client, upgrade):
+    dest = destination(workspace, client)
+    parent = dest.parent
     content = payload()
     if dest.exists():
-        receipt = checked(dest / RECEIPT)
-        if not upgrade or not receipt.is_file():
+        if not upgrade:
             raise ValueError("Already installed. Use --upgrade only for an installer-managed copy.")
-        actual = {
-            p.relative_to(dest).as_posix(): p.read_bytes()
-            for p in dest.rglob("*")
-            if checked(p).is_file() and p != receipt
-        }
-        if hashes(actual) != json.loads(receipt.read_text(encoding="utf-8")):
-            raise ValueError("Local files have changed. Preserve them and use a clean workspace.")
+        managed_files(dest)
     parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "candidate"
@@ -126,6 +138,9 @@ def install(workspace, client, upgrade):
                 path.chmod(0o755)
         (stage / RECEIPT).write_text(json.dumps(hashes(content), sort_keys=True), encoding="utf-8")
         if dest.exists():
+            if not upgrade:
+                raise ValueError("Installation path appeared while staging. Retry.")
+            managed_files(dest)
             dest.rename(backup)
         try:
             stage.rename(dest)

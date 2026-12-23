@@ -19,6 +19,8 @@ If health.sqlite3 exists, resume with `status PROJECT --brief`. Preserve prefere
 
 ## Work with records
 
+For an existing folder with records but no health.sqlite3, respect the existing project's intake rules. Keep its originals, indexes and outputs in place. Ask for a separate empty folder before creating a skill database. A dry run must never silently migrate a working archive. On a new Apple Health export, keep the original ZIP intact and check for export.xml or экспорт.xml. For a portal ZIP containing only PDF reports, request the separate PDFs or an approved local extraction. Check copies first.
+
 When status shows needs_reindex, offer `refresh PROJECT` to apply newer report parsing to older documents. Cite date_sources alongside the result locator for dates inherited from a heading. A sample date, study date and report date can differ. Keep ambiguous, conflicting or uncertain OCR dates unresolved until checked. Never carry a header across pages.
 
 - Preview exact copies, changed names and format candidates with inventory. Confirm unlabelled files concern one person before importing. Separate family exports first. Use a matching subject key for explicit identity fields. Unknown or mixed ownership requires review. Do not expose a family member's content.

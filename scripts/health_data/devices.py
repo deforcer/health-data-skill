@@ -4,12 +4,13 @@ import json
 import re
 import stat
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timezone
+from functools import lru_cache
 from pathlib import PurePosixPath
 from xml.parsers import expat
 
 from .core import encode, require, uid, zone
-from .identity import OwnershipError
+from .identity import OwnershipError, owner_label
 from .identity import belongs_to_project as owner
 
 APPLE = {
@@ -38,6 +39,12 @@ def timestamp(value, default_zone=""):
     return dt
 
 
+@lru_cache(maxsize=128)
+def format_offset(offset):
+    """Format each distinct UTC offset once while retaining second-level offsets."""
+    return datetime(2000, 1, 1, tzinfo=timezone(offset)).strftime("%z")
+
+
 def check_device(data, default_zone):
     if data["type"] == "HKCategoryTypeIdentifierSleepAnalysis":
         stage = data["value"].removeprefix("HKCategoryValueSleepAnalysis")
@@ -57,8 +64,8 @@ def check_device(data, default_zone):
             stop = timestamp(end, default_zone)
             require(stop.timestamp() >= dt.timestamp(), "Reversed interval")
             data.update(
-                offset=dt.strftime("%z"),
-                end_offset=stop.strftime("%z"),
+                offset=format_offset(dt.utcoffset()),
+                end_offset=format_offset(stop.utcoffset()),
                 instant=dt.astimezone(UTC).isoformat(),
                 finish=stop.astimezone(UTC).isoformat(),
             )
@@ -111,6 +118,9 @@ def device(
 
 def apple(ctx, stream, prefix):
     parser = expat.ParserCreate()
+    # XML attribute names recur across millions of records. Keep this cache local
+    # to one stream. Values and ownership decisions must be checked on every row.
+    classify = lru_cache(maxsize=256)(owner_label)
     depth = 0
     current = None
     meta = {}
@@ -133,7 +143,7 @@ def apple(ctx, stream, prefix):
         require(depth <= 64, "Excessive XML nesting")
         if depth == 1:
             require(tag == "HealthData", "Expected a single-person Apple Health export")
-            if not owner(ctx, attrs):
+            if not owner(ctx, attrs, classify):
                 raise OwnershipError("Unrelated profile")
         if depth == 2:
             i += 1
@@ -142,7 +152,7 @@ def apple(ctx, stream, prefix):
                 meta = {}
             elif tag == "Me":
                 people += 1
-                if people != 1 or not owner(ctx, attrs):
+                if people != 1 or not owner(ctx, attrs, classify):
                     raise OwnershipError("Multiple or unrelated profiles")
             elif tag != "ExportDate":
                 ctx.skip("unparsed Apple element " + tag[:48])
@@ -157,7 +167,7 @@ def apple(ctx, stream, prefix):
             return
         a = current
         current = None
-        if not owner(ctx, a) or not owner(ctx, meta):
+        if not owner(ctx, a, classify) or not owner(ctx, meta, classify):
             ctx.skip("different or unidentified person")
             return
         typ = a.get("type", "")
@@ -229,6 +239,17 @@ def fitbit(ctx, stream, prefix):
         )
 
 
+def apple_export(member):
+    """Some localized exports use UTF-8 bytes without setting the ZIP UTF-8 flag."""
+    name = PurePosixPath(member.filename).name
+    if not member.flag_bits & 0x800 and not name.isascii():
+        try:
+            name = name.encode("cp437").decode("utf-8")
+        except UnicodeError:
+            return False
+    return name.casefold() in {"export.xml", "экспорт.xml"}
+
+
 def archive(ctx, path):
     with zipfile.ZipFile(path) as z:
         members = z.infolist()
@@ -258,7 +279,8 @@ def archive(ctx, path):
             seen.add(str(p).casefold())
             if m.is_dir():
                 continue
-            if p.name.casefold() == "export.xml":
+            if apple_export(m):
+                require(not found, "Separate multiple activity exports before import")
                 found.append((idx, m, apple))
                 profiles.add(("apple", p.parent))
             elif FITBIT.fullmatch(p.name):

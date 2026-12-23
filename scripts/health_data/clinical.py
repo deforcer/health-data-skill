@@ -9,13 +9,13 @@ from .core import require
 from .identity import OwnershipError, owner_label
 
 ALIASES = {
-    "test": "test|test name|analyte|name|component|показатель|исследование|анализ|наименование|наименование исследования|наименование теста|название теста",
+    "test": "test|test name|analyte|name|component|тест|показатель|исследование|анализ|наименование|наименование исследования|наименование теста|название теста",
     "result": "result|value|результат|значение",
     "unit": "units|unit|ед|ед изм|единицы|единицы измерения",
     "range": "range|reference|reference interval|reference range|норма|референсные значения|референсный интервал",
     "sample": "sample date|collected|collection date|date collected|specimen collected|specimen collection date|collection date and time|дата взятия|дата взятия образца|дата забора|дата забора биоматериала|дата взятия биоматериала|дата и время забора|дата и время взятия биоматериала",
     "sample_time": "sample time|collection time|time collected|время забора|время взятия",
-    "study": "study date|дата исследования",
+    "study": "study date|дата исследования|дата проведения исследования",
     "visit": "visit date|дата посещения|дата визита",
     "report": "report date|reported|date reported|дата отчета|дата выдачи|дата выдачи результата|дата выдачи результатов|дата формирования отчета",
     "date": "date|дата",
@@ -53,12 +53,12 @@ def heading_dates(line, loc, uncertain=False):
     for field in re.split(r"(?<=\d)(?:[ \t]{2,}|\s*[;\t|]\s*)", line.strip()):
         if not field.strip():
             continue
-        match = HEADING.fullmatch(field.strip())
+        match = HEADING.fullmatch(field.strip().removesuffix("."))
         if not match:
             return []
         label, value = match["label"].strip(), match["value"]
         role = NAMES.get(clean(label))
-        if role not in {"sample", "study", "visit", "report", "sample_time"}:
+        if role not in {*DATES, "sample_time"}:
             return []
         if (role == "sample_time") != bool(re.fullmatch(CLOCK, value)):
             return []
@@ -232,12 +232,13 @@ def layout(columns, mapping):
     return None
 
 
+def spans(line):
+    # A one-character value must end before the next column, even if both contain dashes.
+    return [(m.start(), m[0]) for m in re.finditer(r"\S+(?: \S+)*", line)]
+
+
 def aligned_cells(header_line, raw, width):
     """Preserve empty fixed-width cells only when every value aligns with a column."""
-
-    def spans(line):
-        return [(m.start(), m[0]) for m in re.finditer(r"\S(?:.*?\S)?(?= {2,}|\s*$)", line)]
-
     starts = [i for i, _ in spans(header_line)]
     if len(starts) != width:
         return None
@@ -250,14 +251,100 @@ def aligned_cells(header_line, raw, width):
     return cells
 
 
-def tabular(ctx, rows, prefix, method, mapping, uncertain=()):
+def portal_columns(line, values, previous):
+    """Fixed-width Russian tables may put the severity header above the main line."""
+    names = [clean(v) for v in values]
+    if names[:3] != ["тест", "результат", "норма"] or names[3:] not in (
+        [],
+        ["отклонение", "ед изм"],
+        ["отклонение", "критичность отклонения", "ед изм"],
+    ):
+        return None
+    columns = [(start, i) for i, (start, _) in enumerate(spans(line))]
+    if len(columns) != len(names):
+        return None
+    if len(names) == 5 and clean(previous) == "критичность":
+        extra = len(previous) - len(previous.lstrip())
+        if columns[3][0] < extra < columns[4][0]:
+            columns.insert(4, (extra, None))
+    return columns
+
+
+def portal_cells(columns, raw, width, *, partial=False):
+    """Map by horizontal position. Never shift a range into an empty result."""
+    cells = [""] * width
+    seen = set()
+    for pos, value in spans(raw):
+        choices = [
+            index for start, index in columns if abs(pos - start) <= (7 if len(columns) == 6 else 5)
+        ]
+        if len(choices) != 1:
+            # A centered dash can fall between deviation and severity. Leave both blank.
+            if (
+                value in ("-", "–", "—")
+                and len(columns) == 6
+                and columns[3][0] < pos < columns[5][0]
+            ):
+                continue
+            return []
+        index = choices[0]
+        if index in seen:
+            return []
+        seen.add(index)
+        if index is not None:
+            cells[index] = value
+    if (not partial and not cells[0]) or not cells[1] or clean(cells[0]) == "тест":
+        return []
+    return cells
+
+
+def wrapped_portal_row(lines, start, columns, width):
+    """Join a centered result only in a blank-delimited block of label fragments."""
+    if len(columns) != 6 or not start or lines[start - 1].strip():
+        return None
+    stop = start
+    while stop < len(lines) and lines[stop].strip() and stop - start < 6:
+        stop += 1
+    if stop - start not in (3, 5):
+        return None
+    mid = (start + stop) // 2
+    cells = portal_cells(columns, lines[mid], width, partial=True)
+    if not cells:
+        return None
+    parts = []
+    for i in range(start, stop):
+        if i == mid:
+            fragment = cells[0]
+            if not fragment:
+                continue
+        else:
+            pieces = spans(lines[i])
+            if len(pieces) != 1:
+                return None
+            offset, fragment = pieces[0]
+            if abs(offset - columns[0][0]) > 1 or offset + len(fragment) >= columns[1][0]:
+                return None
+        if owner_label(fragment) or re.search(r"[:=;|\t]", fragment):
+            return None
+        parts.append(fragment)
+    cells[0] = " ".join(parts)
+    return mid + 1, stop, cells, "\n".join(lines[start:stop])
+
+
+def tabular(ctx, rows, prefix, method, mapping, uncertain=(), lines=None):
     selected, kind = {}, None
     identity_column = None
     pending = {}
     dates = {}
     headings = 0
     width = 0
+    previous = ""
+    portal = None
+    consumed = 0
     for locator, values, raw in rows:
+        if locator <= consumed:
+            continue
+        before, previous = previous, raw
         loc = prefix + str(locator)
         if not any(x.strip() for x in values):
             continue
@@ -287,6 +374,9 @@ def tabular(ctx, rows, prefix, method, mapping, uncertain=()):
             headings += 1
             width = len(values)
             header_line = raw
+            portal = None
+            if method in ("embedded", "text") and not mapping and not re.search(r"[\t;|]", raw):
+                portal = portal_columns(raw, values, before)
             dates, pending = pending, {}
             wide = {i: v.strip() for i, v in enumerate(values) if re.fullmatch(CALENDAR, v.strip())}
             if kind == "wide":
@@ -301,7 +391,14 @@ def tabular(ctx, rows, prefix, method, mapping, uncertain=()):
             identity_column = next(i for i, v in enumerate(values) if owner_label(v))
             ctx.skip("unmapped identity header")
             continue
-        if (
+        if kind and portal:
+            block = wrapped_portal_row(lines, locator - 1, portal, width) if lines else None
+            if block:
+                middle, consumed, values, raw = block
+                loc = prefix + str(middle)
+            else:
+                values = portal_cells(portal, raw, width)
+        elif (
             kind
             and method != "csv"
             and len(values) < width
@@ -433,6 +530,7 @@ def page(ctx, loc, raw, method, warnings):
             method,
             mapping,
             uncertain,
+            lines,
         )
         return
     ctx.add(

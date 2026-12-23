@@ -74,9 +74,9 @@ def owner_label(label):
     return None
 
 
-def belongs_to_project(ctx, attributes):
+def belongs_to_project(ctx, attributes, classify=owner_label):
     for key, value in attributes.items():
-        label = owner_label(key)
+        label = classify(key) if len(key) <= 128 else owner_label(key)
         if label and (label != "known" or not ctx.belongs(str(value).strip())):
             return False
     return True

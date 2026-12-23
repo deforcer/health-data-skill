@@ -35,6 +35,10 @@ Choose option 2 at startup to reopen an extracted demo or create a separate priv
 
 The [command guide](references/commands.md) also works directly in a terminal. The local helpers use Python and SQLite. Poppler handles PDFs. Tesseract and language packs handle scans and photos. Named time zones need IANA data, provided by the system or the tzdata package. Check your environment with `python3 -I scripts/health.py doctor --check --ocr eng --timezone Europe/Paris`.
 
+## Optional updates
+
+From a separate clean Git checkout of this repository, run `python3 -I update.py codex --user` to check an existing installation. Add `--apply` to install a matching published commit. Substitute `claude` for Claude Code. [Update safeguards and scheduling](references/setup.md#optional-updates) cover Git installations and installer receipts. Nothing is scheduled by default. Ordinary health commands do not check the network.
+
 ## Explore and update
 
 | Ask the skill | What to expect |

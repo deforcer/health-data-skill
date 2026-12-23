@@ -1,6 +1,12 @@
 # Verification record
 
-23 December 2026 · 1.0.0-rc.6 · Synthetic inputs only
+## 1.0.0-rc.6.1 · 23 December 2026
+
+The public regression suite contains only invented inputs. All 115 tests passed on macOS with Python 3.11.17, 3.14.9 and 3.15.1. The full run on 3.15.1 also checked English and Russian OCR, PDF tools, the Europe/Moscow time zone and the 100,000-record replay. Both local client discovery checks passed. The Ubuntu and live conversation results below apply to RC6.
+
+New tests cover a localized Apple ZIP with and without a UTF-8 flag, duplicate profile aliases, record-specific owner checks, changing UTC offsets, single-character cells, centered multiline labels, split column headings, missing values and ambiguous dates. Update tests use a temporary Git remote on disk. They verify dry runs, fast-forward updates, unchanged installations, installer receipts and refusal of unpublished or locally edited copies.
+
+## 1.0.0-rc.6 · 23 December 2026
 
 The same 100 tests passed without skips on macOS and Ubuntu. Two separate live client trials used invented records. Native Windows, real vendor exports, cloud uploads and cloud retrieval remain unverified. No GitHub Actions workflow is required or included.
 
@@ -52,7 +58,7 @@ Rechecked the packaging locations for [Codex](https://learn.chatgpt.com/docs/bui
 | PDF | Yes | Poppler page inventory | Embedded text and raster OCR | Generated two-page report through split PDF export and scan reimport |
 | Photos | Yes | PNG, JPEG and BMP candidates | Generated PNG only | PNG through OCR and search. Other camera formats untested |
 | EMIAS and INVITRO | General portal steps | Generic table and document adapters | No provider-specific fixtures | No provider claim |
-| Apple Health | [Apple](references/get-your-data.md#apple-health-on-iphone) | HealthData XML or ZIP containing export.xml | Generated records, workouts, sleep, unknown types, revisions and overlaps | Synthetic archive through summaries, release trace and replacement |
+| Apple Health | [Apple](references/get-your-data.md#apple-health-on-iphone) | HealthData XML or ZIP containing export.xml or экспорт.xml | Generated records, workouts, sleep, unknown types, revisions and overlaps | Synthetic archive through summaries, release trace and replacement |
 | Google Health and Fitbit | [Google](references/get-your-data.md#google-health-and-fitbit) | steps-YYYY-MM-DD.json, standalone or inside ZIP | Generated daily step arrays | Synthetic intake through source selection and summaries. Other Takeout layouts untested |
 | Samsung Health | [Samsung](references/get-your-data.md#samsung-health) | Generic files only | No Samsung-specific parser | Unverified |
 | Health Connect | [Google](references/get-your-data.md#health-connect-on-android) | ZIP container only | No restore-format decoder | Unverified. Use the source app where possible |

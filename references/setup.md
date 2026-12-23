@@ -14,6 +14,12 @@ Start with a local copy of the skill. In the folder containing install.py, ask y
 
 Only install components you need. The examples below use English and Russian OCR. Substitute the languages of your sources. Use trusted executable locations on PATH. Restart the client after PATH changes. Never download dependencies into an archive of health records.
 
+## Local diagnostic
+
+Run `python3 -I scripts/health.py doctor --check --ocr eng+rus --timezone Europe/Paris` from the extracted skill. Windows users can substitute the command below. No project or personal documents are needed. The check creates a synthetic report and a disposable SQLite project, verifies PDF text and rendering with Poppler if present, and exercises Tesseract with the requested language packs. Without Poppler, the OCR probe only checks that the engine can process a blank test image.
+
+Read `checks` for pass, unavailable or failed. The `ready` flag and process exit status describe the required features only. By default these are the core workflow and selected time zone. Add `--require pdf ocr` to require both optional tools. Missing requirements return exit code 2. Run doctor again after following the suggested actions. It never installs dependencies.
+
 ## macOS
 
 With [Homebrew](https://formulae.brew.sh/formula/poppler) installed, these commands include the [additional OCR languages](https://formulae.brew.sh/formula/tesseract-lang).
@@ -40,7 +46,7 @@ Use PowerShell with a current [Python for Windows](https://www.python.org/downlo
 ```powershell
 py -3 -m venv "$HOME\health-tools"
 & "$HOME\health-tools\Scripts\python.exe" -m pip install -r requirements.txt
-& "$HOME\health-tools\Scripts\python.exe" -I scripts\health.py doctor --timezone Europe/Paris
+& "$HOME\health-tools\Scripts\python.exe" -I scripts\health.py doctor --check --timezone Europe/Paris
 ```
 
 For PDF and OCR support, one option is a separate conda environment with [Poppler](https://anaconda.org/conda-forge/poppler) and [Tesseract](https://anaconda.org/conda-forge/tesseract). Run from a conda-enabled terminal. This environment replaces the virtual environment in the example above.

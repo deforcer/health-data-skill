@@ -5,7 +5,6 @@ import argparse
 import csv
 import json
 import os
-import sqlite3
 import sys
 from contextlib import closing
 from datetime import date
@@ -13,6 +12,16 @@ from pathlib import Path
 
 if sys.version_info < (3, 11):
     sys.exit("Python 3.11 or later is required. See references/setup.md.")
+try:
+    import sqlite3
+    from importlib import import_module
+
+    for component in ("xml.parsers.expat", "zlib"):
+        import_module(component)
+except ImportError as missing:
+    sys.exit(
+        f"Missing Python component {missing.name}. Install a full Python build with SQLite, XML and zlib. See references/setup.md."
+    )
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from health_data import documents, intake, records, release, review, summary
@@ -61,6 +70,18 @@ def parser():
     p = command("doctor", "Check Python, local PDF and OCR tools and zone data")
     p.add_argument("--ocr", default="eng")
     p.add_argument("--timezone", default="UTC")
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="Exercise supported features on temporary synthetic data",
+    )
+    p.add_argument(
+        "--require",
+        nargs="+",
+        choices=("pdf", "ocr"),
+        default=[],
+        help="Also test and require these optional capabilities",
+    )
     p = command("wizard", "Start or resume a local terminal walkthrough")
     p.add_argument("input", nargs="?")
     p.add_argument("--language", choices=["ru", "en"])
@@ -336,7 +357,12 @@ def main():
             print()
         return
     if a.command == "doctor":
-        print(encode(documents.doctor(a.ocr, a.timezone)))
+        from health_data.diagnostics import check
+
+        report = check(a.ocr, a.timezone, a.check, a.require)
+        print(encode(report))
+        if not report["ready"]:
+            sys.exit(2)
         return
     init = (
         {k: v for k, v in vars(a).items() if k in DEFAULT and v is not None}

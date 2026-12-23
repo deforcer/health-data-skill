@@ -12,6 +12,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from . import VERSION
 from .clinical import page
 from .core import require, zone
 
@@ -43,22 +44,31 @@ def languages():
 
 def doctor(ocr, timezone):
     messages = []
+    require(
+        re.fullmatch(r"[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*", ocr), "Use language codes like eng+rus"
+    )
     db = sqlite3.connect(":memory:")
+    core_ok = sqlite3.sqlite_version_info >= (3, 38, 0)
     try:
-        db.execute("SELECT json_extract('{}','$.test')")
+        db.execute("SELECT json_extract('{}','$.test'),row_number() OVER ()")
     except sqlite3.Error:
-        messages.append("Use a Python build with SQLite JSON support.")
+        core_ok = False
     finally:
         db.close()
+    if not core_ok:
+        messages.append("Use Python with SQLite 3.38+ including JSON and window functions.")
+    zone_ok = True
     try:
         zone(timezone)
     except ValueError as exc:
+        zone_ok = False
         messages.append(str(exc))
     available = {name: bool(shutil.which(name)) for name in TOOLS}
     if not all(available[n] for n in TOOLS[:3]):
         messages.append("Install Poppler for PDF extraction and page images, or use UTF-8 TXT/CSV.")
+    missing = sorted(set(ocr.split("+")))
     try:
-        missing = sorted(set(ocr.split("+")) - set(languages()))
+        missing = sorted(set(missing) - set(languages()))
         if missing:
             messages.append(
                 "Install Tesseract language data for "
@@ -68,6 +78,20 @@ def doctor(ocr, timezone):
     except (ValueError, OSError):
         messages.append("Install Tesseract for scans or use embedded text or a table export.")
     return dict(
+        version=VERSION,
+        capabilities={
+            "core": core_ok,
+            "timezone": zone_ok,
+            "pdf": all(available[n] for n in TOOLS[:3]),
+            "ocr": not missing,
+        },
+        missing_languages=missing,
+        setup="references/setup.md#"
+        + {
+            "win32": "windows-10-or-11",
+            "darwin": "macos",
+            "linux": "ubuntu-2404-and-debian-12",
+        }.get(sys.platform, "what-you-need"),
         python=sys.version.split()[0],
         sqlite=sqlite3.sqlite_version,
         platform=sys.platform,

@@ -57,8 +57,8 @@ Export is optional. [Destination profiles](references/profiles.json) cover ChatG
 The [specification](SPEC.md) defines version 1.0. Run the synthetic suite and build a ZIP from the explicit distribution list with Python 3.11+.
 
 ```sh
-python3 -I -m unittest discover -s tests -v
-python3 -I tests/large_export.py
+python3 -I -B tests/check_local.py
+python3 -I -B tests/check_local.py --full --large --timezone America/New_York
 python3 -I install.py --archive health-data-skill.zip
 ```
 

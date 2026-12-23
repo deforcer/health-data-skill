@@ -16,7 +16,7 @@ The wizard explains local storage, asks before creating a project and shows file
 ### Client workflow
 
 ```sh
-python3 -I scripts/health.py doctor --ocr eng+rus --timezone America/New_York
+python3 -I scripts/health.py doctor --check --ocr eng+rus --timezone America/New_York
 python3 -I scripts/health.py init "PROJECT" --language en --report en --ocr eng+rus --timezone America/New_York
 python3 -I scripts/health.py status "PROJECT" --brief
 python3 -I scripts/health.py inventory "PROJECT" "INPUT"

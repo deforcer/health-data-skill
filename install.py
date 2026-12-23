@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import stat
 import sys
 import tempfile
 import zipfile
@@ -31,6 +32,8 @@ FILES = (
     "scripts/health_data/clinical.py",
     "scripts/health_data/identity.py",
     "scripts/health_data/documents.py",
+    "scripts/health_data/diagnostics.py",
+    "scripts/health_data/samples.py",
     "scripts/health_data/devices.py",
     "scripts/health_data/intake.py",
     "scripts/health_data/records.py",
@@ -43,7 +46,14 @@ RECEIPT = ".health-data-install.json"
 
 
 def checked(path):
-    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+    if (
+        path.is_symlink()
+        or getattr(path, "is_junction", lambda: False)()
+        or (
+            path.exists()
+            and getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        )
+    ):
         raise ValueError("Installation paths must be regular files and directories")
     return path
 
@@ -119,6 +129,7 @@ def install(workspace, client, upgrade):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", nargs="?", choices=CLIENTS)
     target = parser.add_mutually_exclusive_group(required=True)

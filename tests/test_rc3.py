@@ -88,33 +88,45 @@ class Guided(Project):
         self.cli("version", third, "replace")
         self.assertEqual(self.search()[0]["data"]["result"], "12")
 
-    @skipUnless(
-        sys.platform == "darwin"
-        and shutil.which("cupsfilter")
-        and all(shutil.which(t) for t in documents.TOOLS),
-        "Requires macOS cupsfilter, Poppler and Tesseract",
-    )
+    @skipUnless(all(shutil.which(t) for t in documents.TOOLS), "Requires Poppler and Tesseract")
     def test_russian_embedded_and_scanned_pdf(self):
         if not {"eng", "rus"} <= set(documents.languages()):
             self.skipTest("English and Russian OCR packs required")
         self.cli("configure", "--ocr", "rus+eng")
-        generated = subprocess.check_output(
-            [
-                "cupsfilter",
-                "-i",
-                "text/plain",
-                "-m",
-                "application/pdf",
-                "-o",
-                "cpi=6",
-                "-o",
-                "lpi=3",
-                "-",
-            ],
-            input="Синтетический пример\nРезультат анализа\nПример исследования\n".encode(),
-            stderr=subprocess.DEVNULL,
-        )
-        path = self.file("example.pdf", generated)
+        source = "Синтетический пример\nРезультат анализа\nПример исследования"
+        if sys.platform == "darwin" and shutil.which("cupsfilter"):
+            generated = subprocess.check_output(
+                [
+                    "cupsfilter",
+                    "-i",
+                    "text/plain",
+                    "-m",
+                    "application/pdf",
+                    "-o",
+                    "cpi=6",
+                    "-o",
+                    "lpi=3",
+                    "-",
+                ],
+                input=source.encode(),
+                stderr=subprocess.DEVNULL,
+            )
+            path = self.file("example.pdf", generated)
+        elif shutil.which("pango-view"):
+            path = self.work / "example.pdf"
+            subprocess.run(
+                [
+                    "pango-view",
+                    "--no-display",
+                    "--font=DejaVu Sans 24",
+                    "--margin=32",
+                    "--text=" + source,
+                    "--output=" + str(path),
+                ],
+                check=True,
+            )
+        else:
+            self.skipTest("Russian PDF generation needs macOS cupsfilter or pango-view")
         self.add(path)
         scan = documents.raster_pdf(path, 1, 1)
         self.add(self.file("scan.pdf", scan))
